@@ -866,6 +866,35 @@ void main() {
       expect(speech.localeAsked, 'en-PH');
     });
 
+    testWidgets('offline, there is no language to pick: English only', (
+      tester,
+    ) async {
+      final online = StreamController<bool>();
+      addTearDown(online.close);
+      await pumpScreen(
+        tester,
+        VoiceRecognitionScreen(
+          input: FakeSpeech(),
+          onlineStatus: online.stream,
+        ),
+      );
+
+      online.add(false);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('voice-english-only')), findsOneWidget);
+      expect(find.byKey(const Key('voice-language-filipino')), findsNothing);
+      expect(find.text('“Add salary 500”'), findsOneWidget);
+
+      // Back online, Tagalog is offered again, still picked.
+      online.add(true);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('voice-english-only')), findsNothing);
+      expect(find.byKey(const Key('voice-language-filipino')), findsOneWidget);
+      expect(find.text('“Pamasahe 50 pesos”'), findsOneWidget);
+    });
+
     testWidgets('a Tagalog bill command shows what it heard, then Add Bill', (
       tester,
     ) async {
@@ -1306,7 +1335,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('No connection'), findsOneWidget);
-      expect(find.textContaining('downloaded for offline use'), findsOneWidget);
+      expect(find.textContaining('English (US) downloaded'), findsOneWidget);
       await tester.tap(find.byKey(const Key('voice-type-instead')));
       await tester.pumpAndSettle();
       expect(find.byType(AddExpenseScreen), findsOneWidget);
@@ -1558,12 +1587,13 @@ void main() {
       late List<String> heard;
       late List<SpeechProblem?> ends;
 
-      Future<void> listen() async {
+      Future<void> listen({String? localeId}) async {
         heard = [];
         ends = [];
         final problem = await input.start(
           onWords: heard.add,
           onStopped: ends.add,
+          localeId: localeId,
         );
         expect(problem, isNull);
       }
@@ -1633,6 +1663,22 @@ void main() {
         // The language isn't downloaded for offline use.
         await android.error('error_language_unavailable');
         expect(ends, [SpeechProblem.offline]);
+        await finish(tester);
+      });
+
+      testWidgets('offline, it listens in English (US)', (tester) async {
+        android = AndroidSpeech(tester);
+        addTearDown(android.dispose);
+        input = SpeechInput(
+          engine: speech.SpeechToText.withMethodChannel(),
+          isOnline: () async => false,
+        );
+        await listen(localeId: 'en-PH');
+        expect(android.listenArguments['localeId'], 'en-US');
+
+        // Filipino has no offline pack, so it listens in English too.
+        await listen(localeId: 'fil-PH');
+        expect(android.listenArguments['localeId'], 'en-US');
         await finish(tester);
       });
 

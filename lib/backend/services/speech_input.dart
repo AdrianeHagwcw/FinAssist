@@ -178,7 +178,9 @@ class SpeechInput {
           if (result.finalResult) end();
         },
         listenOptions: speech.SpeechListenOptions(
-          localeId: localeId,
+          // Offline, phones have no English (Philippines) or Filipino, only
+          // English (US), so voice entry listens in that whatever was picked.
+          localeId: offline ? 'en-US' : localeId,
           onDevice: offline,
           partialResults: true,
           cancelOnError: true,

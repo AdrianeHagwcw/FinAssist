@@ -11,6 +11,7 @@ import '../../backend/models/voice_command.dart';
 import '../../backend/models/wallet.dart';
 import '../providers/app_settings_provider.dart';
 import '../../backend/services/bill_service.dart';
+import '../../backend/services/connection_status.dart';
 import '../../backend/services/debt_service.dart';
 import '../../backend/services/goal_service.dart';
 import '../../backend/services/speech_input.dart';
@@ -51,6 +52,7 @@ class VoiceRecognitionScreen extends StatefulWidget {
     this.onNavigate,
     this.onSaved,
     this.incomeScreenBuilder,
+    this.onlineStatus,
     super.key,
   });
 
@@ -59,6 +61,10 @@ class VoiceRecognitionScreen extends StatefulWidget {
 
   /// Stands in for the microphone. Used by tests.
   final SpeechInput? input;
+
+  /// Whether the phone has a connection, now and on every change. Replaced
+  /// in tests.
+  final Stream<bool>? onlineStatus;
 
   /// Replaces the live wallets and goals the forms use. Used by tests.
   final Stream<List<Wallet>>? wallets;
@@ -109,9 +115,19 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
   String _words = '';
   SpeechProblem? _problem;
 
+  /// Offline the phone listens in English only, so there is no language to
+  /// pick.
+  bool _online = true;
+  StreamSubscription<bool>? _onlineSubscription;
+
   @override
   void initState() {
     super.initState();
+    _onlineSubscription = (widget.onlineStatus ?? deviceOnlineStatus()).listen((
+      online,
+    ) {
+      if (mounted) setState(() => _online = online);
+    });
     if (widget.autoStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _listen();
@@ -122,6 +138,7 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
   @override
   void dispose() {
     if (_step == _Step.listening) _input.stop();
+    _onlineSubscription?.cancel();
     _holdTimer?.cancel();
     _pulse.dispose();
     super.dispose();
@@ -613,10 +630,10 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
                               live: true,
                             )
                           else ...[
-                            const _LanguagePicker(),
+                            _LanguagePicker(offline: !_online),
                             if (_step != _Step.problem) ...[
                               const SizedBox(height: 20),
-                              const _Example(),
+                              _Example(offline: !_online),
                             ] else if (_problem == SpeechProblem.offline) ...[
                               const SizedBox(height: 20),
                               OutlinedButton.icon(
@@ -859,9 +876,9 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
         ),
         SpeechProblem.offline => (
           'No connection',
-          'Without the internet, voice entry works only in a language your '
-              "phone has downloaded for offline use, in its voice typing "
-              'settings. Try the other language below, or type it instead.',
+          'Without the internet, voice entry works only in English, and only '
+              'if your phone has English (US) downloaded in its voice typing '
+              'settings. Or type it instead.',
         ),
         _ => (
           'Something went wrong',
@@ -993,13 +1010,25 @@ class _WordsCard extends StatelessWidget {
 /// The language the phone listens for. Tagalog also understands the
 /// English words people mix in.
 class _LanguagePicker extends StatelessWidget {
-  const _LanguagePicker();
+  const _LanguagePicker({required this.offline});
+
+  /// Offline the phone has English only, so this says so instead.
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettingsProvider?>();
-    if (settings == null) return const SizedBox.shrink();
     final colors = context.appColors;
+    if (offline) {
+      return Text(
+        "You're offline, so voice entry listens in English only for now. "
+        'Tagalog / Taglish comes back once you are online.',
+        key: const Key('voice-english-only'),
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 13, color: colors.textBody),
+      );
+    }
+    if (settings == null) return const SizedBox.shrink();
 
     return Column(
       children: [
@@ -1023,14 +1052,18 @@ class _LanguagePicker extends StatelessWidget {
 /// Examples of what to say, in the language chosen, so the user knows what
 /// fits.
 class _Example extends StatelessWidget {
-  const _Example();
+  const _Example({required this.offline});
+
+  /// Offline the phone listens in English, so the examples are English.
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final tagalog =
+        !offline &&
         context.watch<AppSettingsProvider?>()?.voiceLanguage ==
-        VoiceLanguage.filipino;
+            VoiceLanguage.filipino;
 
     return Column(
       children: [
