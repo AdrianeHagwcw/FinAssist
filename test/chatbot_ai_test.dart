@@ -263,10 +263,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('can be wrong'), findsNothing);
-    // The app's own icons: records, the privacy shield, recording.
+    // The app's own icons: records, recording.
     for (final asset in [
       'icons8-transactions-96.png',
-      'icons8-shield-96.png',
       'icons8-expenses-64.png',
     ]) {
       expect(

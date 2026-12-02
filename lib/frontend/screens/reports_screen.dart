@@ -166,7 +166,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       if (!mounted || requestKey != _currentInsightsKey) return;
       setState(() {
         _aiSuggestionsError =
-            'Gemini suggestions are unavailable right now. Your financial '
+            'AI suggestions are unavailable right now. Your financial '
             'metrics are still calculated from your saved records.';
       });
     } finally {
@@ -476,14 +476,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   _loadingAiSuggestions
                       ? 'Preparing suggestions…'
                       : 'Get AI suggestions',
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(top: 2, bottom: 4),
-                child: Text(
-                  'Only your totals go to Google\'s Gemini AI. Your notes '
-                  'and the details of each record are never sent.',
-                  style: TextStyle(fontSize: 11, height: 1.35),
                 ),
               ),
               if (_aiSuggestionsKey != null && !suggestionsAreCurrent)

@@ -165,7 +165,7 @@ void main() {
     await tester.pump();
 
     expect(
-      find.textContaining('Gemini suggestions are unavailable right now'),
+      find.textContaining('AI suggestions are unavailable right now'),
       findsOneWidget,
     );
     expect(

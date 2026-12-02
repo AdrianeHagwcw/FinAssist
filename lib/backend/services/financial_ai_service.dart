@@ -279,7 +279,7 @@ class FirebaseFinancialAssistant implements FinancialAssistant {
   }) {
     if (!_platformSupported) {
       throw const FinancialAssistantFailure(
-        'Gemini is not supported on this device platform.',
+        'AI is not supported on this device platform.',
       );
     }
 
@@ -312,7 +312,7 @@ class FirebaseFinancialAssistant implements FinancialAssistant {
         question.length > 1000 ||
         !isFinancialTopic(question, hasFinancialContext: history.isNotEmpty)) {
       throw const FinancialAssistantFailure(
-        'Only financial questions can be sent to Gemini.',
+        'Only money questions can be answered.',
       );
     }
 
@@ -371,7 +371,7 @@ class FirebaseFinancialAssistant implements FinancialAssistant {
             !isVerifiedFinancialExplanation(text, records)) ||
         isUncertainFinancialExplanation(text)) {
       throw const FinancialAssistantFailure(
-        'Gemini returned an unverified explanation.',
+        'The AI returned an unverified explanation.',
       );
     }
     return text;
@@ -487,7 +487,7 @@ ${responseLanguage == null ? '' : 'Write the explanation entirely in ${responseL
         translated.isEmpty ||
         !keepsFigures(text, translated)) {
       throw const FinancialAssistantFailure(
-        'Gemini changed a figure while translating.',
+        'The AI changed a figure while translating.',
       );
     }
     return translated;
@@ -516,9 +516,7 @@ ${responseLanguage == null ? '' : 'Write the explanation entirely in ${responseL
     );
     final text = response.text?.trim();
     if (text == null || text.isEmpty) {
-      throw const FinancialAssistantFailure(
-        'Gemini returned no financial suggestions.',
-      );
+      throw const FinancialAssistantFailure('The AI returned no suggestions.');
     }
 
     final suggestions = parseFinancialSuggestions(text)
@@ -527,7 +525,7 @@ ${responseLanguage == null ? '' : 'Write the explanation entirely in ${responseL
         .toList();
     if (suggestions.isEmpty) {
       throw const FinancialAssistantFailure(
-        'Gemini did not return usable non-numeric suggestions.',
+        'The AI did not return usable suggestions.',
       );
     }
     return suggestions;

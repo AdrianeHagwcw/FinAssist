@@ -132,13 +132,13 @@ String _aiUnavailableNotice(ChatLanguage language, String reason) =>
       ChatLanguage.english =>
         'AI is unavailable right now: $reason\n\n'
             'The following is verified FinAssist guidance from your saved '
-            'records, not a Gemini response:',
+            'records:',
       ChatLanguage.tagalog =>
         'Hindi available ang AI ngayon. Ang sumusunod ay verified FinAssist '
-            'guidance mula sa iyong saved records, hindi ito Gemini response:',
+            'guidance mula sa iyong saved records:',
       ChatLanguage.taglish =>
         'AI unavailable ngayon. Ang sumusunod ay verified FinAssist guidance '
-            'mula sa saved records mo, hindi ito Gemini response:',
+            'mula sa saved records mo:',
     };
 
 class ChatbotScreen extends StatefulWidget {
@@ -545,7 +545,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                             )),
                   )) {
                 throw const FinancialAssistantFailure(
-                  'Gemini returned unusable savings suggestions.',
+                  'The AI returned unusable savings suggestions.',
                 );
               }
               final generated = suggestions.join('\n\n');
@@ -1590,8 +1590,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     final offline = !_isOnline;
     final status = offline
         ? "You're offline. Fin answers from the records saved on this phone."
-        : 'Money questions only. Fin sends your question and a short summary '
-              "of your totals to Google's Gemini AI.";
+        : 'Money questions only.';
 
     // The same tip bubble as the rest of the app: tinted, rounded, with the
     // bulb. Offline keeps its cloud, since it says something has changed.
@@ -1781,12 +1780,6 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
               point(
                 'assets/icons/icons8-transactions-96.png',
                 'Answers come from the records you saved in FinAssist.',
-              ),
-              // What is shared online: the privacy shield from setup.
-              point(
-                'assets/icons/icons8-shield-96.png',
-                'When online, Gemini receives your question and a small '
-                    'summary of your totals.',
               ),
               // Said as what keeps answers right, not as a warning: the
               // same point the notice above the chat box makes.
