@@ -25,6 +25,8 @@ class AccountDeletion {
     'categoryBudgets',
     'expenses',
     'dailyIncomeTransactions',
+    // Every added or removed record leaves a line here, with its amount.
+    'auditLogs',
   ];
 
   /// Firestore takes up to 500 changes at once.

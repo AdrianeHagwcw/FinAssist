@@ -266,7 +266,9 @@ class FirebaseFinancialAssistant implements FinancialAssistant {
   FirebaseFinancialAssistant();
 
   static const modelName = 'gemini-3.1-flash-lite';
-  static const groundedSearchModelName = 'gemini-2.5-flash';
+  // gemini-2.5-flash was retired for new projects; Google's own error names
+  // this one in its place.
+  static const groundedSearchModelName = 'gemini-3.5-flash-lite';
 
   bool get _platformSupported =>
       kIsWeb ||

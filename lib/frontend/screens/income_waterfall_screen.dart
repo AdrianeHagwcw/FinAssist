@@ -339,6 +339,10 @@ class _IncomeWaterfallScreenState extends State<IncomeWaterfallScreen> {
       type: draft.type,
       name: draft.name,
       startingBalance: draft.startingBalance,
+      annualInterestRatePercent: draft.annualInterestRatePercent,
+      interestPayout: draft.annualInterestRatePercent == null
+          ? null
+          : draft.interestPayout,
       currentWallets: _walletList,
     );
   }

@@ -13,7 +13,10 @@ FinancialInsights calculateFinancialInsights(
   final transactions = source.toList();
   final today = DateTime(now.year, now.month, now.day);
   final currentMonthStart = DateTime(today.year, today.month);
-  final currentMonthEnd = today.add(const Duration(days: 1));
+  // The whole month, as Reports shows it: a bill paid ahead keeps its later
+  // due date in this month and counts, because the money has already left.
+  final currentMonthEnd = DateTime(today.year, today.month + 1);
+  final tomorrow = today.add(const Duration(days: 1));
   final previousMonthStart = DateTime(today.year, today.month - 1);
   final previousMonthLength = DateTime(
     previousMonthStart.year,
@@ -54,9 +57,13 @@ FinancialInsights calculateFinancialInsights(
         transaction.date.isBefore(previousMonthEnd),
   );
   final previousMonthSpending = _moneyInAndOut(previousMonth).expenses;
+  // Compared day for day with last month, so only up to today.
+  final monthToDateSpending = _moneyInAndOut(
+    currentMonth.where((transaction) => transaction.date.isBefore(tomorrow)),
+  ).expenses;
   final spendingChangePercent =
       includeSpendingComparison && previousMonthSpending > 0
-      ? (currentTotals.expenses - previousMonthSpending) /
+      ? (monthToDateSpending - previousMonthSpending) /
             previousMonthSpending *
             100
       : null;

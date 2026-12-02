@@ -5,6 +5,7 @@ import 'debt.dart';
 import 'goal.dart';
 import 'safe_to_spend.dart';
 import 'wallet.dart';
+import '../utils/ph_time.dart';
 
 /// The user's own records, as the phone has them: what the assistant answers
 /// from. Because it is read from the saved copy, answers work offline too.
@@ -86,17 +87,21 @@ class FinanceSnapshot {
       periodSpent: discretionarySpending(
         transactions,
         from: period.start,
-        until: today.add(const Duration(days: 1)),
+        until: _todayStarted.add(const Duration(days: 1)),
       ),
       periodLengthDays: period.end.difference(period.start).inDays,
     );
   }
 
+  /// The moment today began in the Philippines, as Home counts it, whatever
+  /// time zone the phone is set to. [now] reads as a Philippine clock.
+  DateTime get _todayStarted => philippineDayStart(now);
+
   /// Spent today, not counting bill payments or money lent.
   double get spentToday => discretionarySpending(
     transactions,
-    from: today,
-    until: today.add(const Duration(days: 1)),
+    from: _todayStarted,
+    until: _todayStarted.add(const Duration(days: 1)),
   );
 
   /// What the user usually spends in a day, by choice: the last 30 days, or

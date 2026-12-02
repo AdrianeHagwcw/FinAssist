@@ -18,6 +18,7 @@ AppTransaction entry({
   bool isLegacy = false,
   String? billInstanceId,
   String? debtId,
+  String? goalId,
   double interest = 0,
   double taxWithheld = 0,
 }) {
@@ -33,6 +34,7 @@ AppTransaction entry({
     isLegacy: isLegacy,
     billInstanceId: billInstanceId,
     debtId: debtId,
+    goalId: goalId,
     interest: interest,
     taxWithheld: taxWithheld,
   );
@@ -407,6 +409,37 @@ void main() {
         'Old record',
       );
       expect(tagOf(entry(billInstanceId: 'b1', debtId: 'd1')), 'Bill payment');
+    });
+
+    test('names whose goal money moved and what a fee was for', () {
+      String tagOf(AppTransaction transaction) =>
+          rowsOf(buildTransactionCsv([transaction])).last.split(',').last;
+
+      expect(
+        tagOf(
+          entry(
+            type: TransactionType.transfer,
+            toWalletId: 'w2',
+            goalId: 'laptop',
+            note: 'Laptop goal money',
+          ),
+        ),
+        'Laptop goal money',
+      );
+      expect(
+        tagOf(entry(label: 'Service Charge', note: 'For a transfer')),
+        'For a transfer',
+      );
+      expect(
+        tagOf(entry(type: TransactionType.transfer, toWalletId: 'w2')),
+        'Regular',
+        reason: 'an everyday transfer',
+      );
+      expect(
+        tagOf(entry(note: 'Lunch')),
+        'Regular',
+        reason: 'a description is not a tag',
+      );
     });
 
     test('tells installment, debt and early payoff payments apart', () {

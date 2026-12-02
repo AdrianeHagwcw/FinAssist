@@ -33,7 +33,6 @@ import 'package:testapp/frontend/screens/reminders_screen.dart';
 import 'package:testapp/frontend/screens/reports_screen.dart';
 import 'package:testapp/frontend/screens/set_aside_screen.dart';
 import 'package:testapp/frontend/screens/transactions_screen.dart';
-import 'package:testapp/frontend/screens/wallet_detail_screen.dart';
 import 'package:testapp/frontend/screens/wallets_screen.dart';
 import 'package:testapp/frontend/theme/app_theme.dart';
 import 'package:testapp/frontend/widgets/safe_to_spend_card.dart';
@@ -313,12 +312,6 @@ final screens = <String, Widget Function()>{
     ),
   ),
   'Wallets': () => WalletsScreen(wallets: live(wallets), goals: live(goals)),
-  'Wallet detail': () => WalletDetailScreen(
-    wallet: _wallets.first,
-    wallets: live(wallets),
-    transactions: live(transactions),
-    goals: live(goals),
-  ),
   'Transactions': () => TransactionsScreen(
     transactions: live(transactions),
     wallets: live(wallets),

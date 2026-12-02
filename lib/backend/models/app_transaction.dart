@@ -109,7 +109,7 @@ class AppTransaction {
       type: type,
       amount: _asDouble(map['amount']).abs(),
       label: label,
-      date: _asDate(map['date']) ?? _asDate(map['createdAt']) ?? DateTime.now(),
+      date: _listedAt(_asDate(map['date']), _asDate(map['createdAt'])),
       walletId: _asString(map['walletId']),
       toWalletId: _asString(map['toWalletId']),
       note: _asString(map['note']),
@@ -125,6 +125,21 @@ class AppTransaction {
           ? map['isInternalTransfer'] as bool
           : null,
     );
+  }
+
+  /// When a record is listed. A date picked from a calendar was saved at
+  /// midnight; when it was entered on that same day, the moment it was saved
+  /// is used instead, so it lists with that day's entries in the order they
+  /// were made rather than below them. Nothing stored changes.
+  static DateTime _listedAt(DateTime? stored, DateTime? created) {
+    if (stored == null) return created ?? DateTime.now();
+    final midnight = stored == DateTime(stored.year, stored.month, stored.day);
+    final sameDay =
+        created != null &&
+        created.year == stored.year &&
+        created.month == stored.month &&
+        created.day == stored.day;
+    return midnight && sameDay ? created : stored;
   }
 
   final String id;
@@ -280,18 +295,4 @@ class AppTransaction {
     if (value is DateTime) return value;
     return null;
   }
-}
-
-/// The transactions shown on one wallet's detail screen, newest first.
-/// Transfers appear for both the wallet the money left and the one it
-/// reached.
-List<AppTransaction> transactionsForWallet(
-  Iterable<AppTransaction> transactions,
-  String walletId,
-) {
-  final matches = transactions
-      .where((transaction) => transaction.involvesWallet(walletId))
-      .toList();
-  matches.sort((a, b) => b.date.compareTo(a.date));
-  return matches;
 }

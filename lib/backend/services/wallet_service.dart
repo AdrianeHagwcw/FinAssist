@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +12,7 @@ import '../models/wallet.dart';
 import '../utils/unique_name.dart';
 import '../utils/text_limits.dart';
 import '../utils/ph_time.dart';
+import 'connection_status.dart';
 import 'firestore_write.dart';
 import 'financial_data_service.dart';
 import 'goal_service.dart';
@@ -144,16 +144,9 @@ class WalletService {
     if (limit != null) query = query.limit(limit);
 
     return query.snapshots().map(
-      (snapshot) => snapshot.docs
-          .map((doc) => AppTransaction.fromMap(doc.id, doc.data()))
-          .toList(),
-    );
-  }
-
-  /// One wallet's transactions, newest first. Includes transfers in and out.
-  static Stream<List<AppTransaction>> watchWalletTransactions(String walletId) {
-    return watchTransactions().map(
-      (transactions) => transactionsForWallet(transactions, walletId),
+      (snapshot) => _newestFirst(
+        snapshot.docs.map((doc) => AppTransaction.fromMap(doc.id, doc.data())),
+      ),
     );
   }
 
@@ -173,10 +166,17 @@ class WalletService {
     final snapshot = await _transactionsCollection
         .orderBy('date', descending: true)
         .get();
-    return snapshot.docs
-        .map((doc) => AppTransaction.fromMap(doc.id, doc.data()))
-        .toList();
+    return _newestFirst(
+      snapshot.docs.map((doc) => AppTransaction.fromMap(doc.id, doc.data())),
+    );
   }
+
+  /// Sorted again after reading, because an entry saved at midnight lists
+  /// at the time it was entered (see [AppTransaction.fromMap]), which the
+  /// database's own order does not know.
+  static List<AppTransaction> _newestFirst(
+    Iterable<AppTransaction> transactions,
+  ) => transactions.toList()..sort((a, b) => b.date.compareTo(a.date));
 
   // ---------------------------------------------------------------- wallets
 
@@ -793,13 +793,38 @@ class WalletService {
 
   /// Moves money from one wallet into one or more others: a transfer for
   /// each, and the [serviceCharge] once, all in one batch so the money is
-  /// never half moved. Each wallet's balance changes once.
+  /// never half moved. Each wallet's balance changes once. The charge comes
+  /// out of the From wallet, or, with [chargedTo], the wallets given there.
   static void recordTransfers({
     required String fromWalletId,
     required Map<String, double> to,
     String? note,
     DateTime? date,
     double serviceCharge = 0,
+    Map<String, double>? chargedTo,
+    List<Wallet> wallets = const [],
+  }) {
+    // Refused before anything is written.
+    checkTransfer(fromWalletId: fromWalletId, to: to, wallets: wallets);
+    final batch = _firestore.batch();
+    addTransfersToBatch(
+      batch,
+      fromWalletId: fromWalletId,
+      to: to,
+      note: note,
+      date: date,
+      serviceCharge: serviceCharge,
+      chargedTo: chargedTo,
+      wallets: wallets,
+    );
+    commitFirestoreWrite(batch.commit(), 'record transfer');
+  }
+
+  /// Throws when the move is not allowed: the same wallet on both ends, or a
+  /// move the central rules refuse.
+  static void checkTransfer({
+    required String fromWalletId,
+    required Map<String, double> to,
     List<Wallet> wallets = const [],
   }) {
     if (to.containsKey(fromWalletId)) {
@@ -810,8 +835,26 @@ class WalletService {
       toWalletIds: to.keys,
       wallets: wallets,
     );
+  }
 
-    final batch = _firestore.batch();
+  /// The batch counterpart of [recordTransfers], for a move written with
+  /// something else, such as a goal's money following it. The
+  /// [serviceCharge] comes out of the From wallet, or, with [chargedTo], out
+  /// of the wallets given there, each its own Service Charge expense.
+  /// [goalId] marks the rows as a goal's money, for the exported file.
+  static void addTransfersToBatch(
+    WriteBatch batch, {
+    required String fromWalletId,
+    required Map<String, double> to,
+    String? note,
+    String? goalId,
+    DateTime? date,
+    double serviceCharge = 0,
+    Map<String, double>? chargedTo,
+    List<Wallet> wallets = const [],
+  }) {
+    checkTransfer(fromWalletId: fromWalletId, to: to, wallets: wallets);
+
     final deltas = <String, double>{};
     for (final entry in to.entries) {
       if (entry.value <= 0) continue;
@@ -828,19 +871,21 @@ class WalletService {
         toWalletId: entry.key,
         note: note,
         date: date,
+        goalId: goalId,
         collectDeltasInto: deltas,
       );
     }
-    addServiceChargeToBatch(
-      batch,
-      walletId: fromWalletId,
-      amount: serviceCharge,
-      note: 'For a transfer',
-      date: date,
-      collectDeltasInto: deltas,
-    );
+    for (final entry in (chargedTo ?? {fromWalletId: serviceCharge}).entries) {
+      addServiceChargeToBatch(
+        batch,
+        walletId: entry.key,
+        amount: entry.value,
+        note: 'For a transfer',
+        date: date,
+        collectDeltasInto: deltas,
+      );
+    }
     _applyDeltas(batch, deltas);
-    commitFirestoreWrite(batch.commit(), 'record transfer');
   }
 
   /// Transfers money from an interest-bearing savings deposit, writing down
@@ -851,6 +896,7 @@ class WalletService {
     required Wallet wallet,
     required Map<String, double> to,
     double serviceCharge = 0,
+    Map<String, double>? chargedTo,
     DateTime? date,
     required Iterable<AppTransaction> transactions,
   }) {
@@ -889,7 +935,10 @@ class WalletService {
       0,
       (total, transfer) => total + transfer,
     );
-    final taken = ((amount + serviceCharge) * 100).round() / 100;
+    // The charge comes out of the savings deposit, or, with [chargedTo], out
+    // of the wallets given there.
+    final charges = chargedTo ?? {wallet.id: serviceCharge};
+    final taken = ((amount + (charges[wallet.id] ?? 0)) * 100).round() / 100;
     final recordedBalance = (wallet.balance * 100).round() / 100;
 
     // The simple-interest estimate is the amount recorded. Do not apply a
@@ -935,14 +984,16 @@ class WalletService {
         collectDeltasInto: deltas,
       );
     }
-    addServiceChargeToBatch(
-      batch,
-      walletId: wallet.id,
-      amount: serviceCharge,
-      note: 'For a transfer',
-      date: when,
-      collectDeltasInto: deltas,
-    );
+    for (final entry in charges.entries) {
+      addServiceChargeToBatch(
+        batch,
+        walletId: entry.key,
+        amount: entry.value,
+        note: 'For a transfer',
+        date: when,
+        collectDeltasInto: deltas,
+      );
+    }
     _applyDeltas(batch, deltas);
     commitFirestoreWrite(batch.commit(), 'transfer from savings deposit');
   }
@@ -1233,7 +1284,7 @@ class WalletService {
   /// Each action carries a stable id; a transaction that committed just before
   /// a lost connection is recognized as the same action and is not repeated.
   static Future<void> syncPendingTimeDepositSettlements() async {
-    if (_pendingSettlementSyncInFlight || !await _deviceHasConnection()) return;
+    if (_pendingSettlementSyncInFlight || !await deviceIsOnline()) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     _pendingSettlementSyncInFlight = true;
@@ -1311,23 +1362,6 @@ class WalletService {
 
   static String _newTimeDepositActionId(String walletId) =>
       'td-action-$walletId-${DateTime.now().microsecondsSinceEpoch}';
-
-  static Future<bool> _deviceHasConnection() async {
-    try {
-      return (await Connectivity().checkConnectivity()).any(
-        (result) => result != ConnectivityResult.none,
-      );
-    } catch (_) {
-      // The Firestore request below will identify a true network failure.
-      return true;
-    }
-  }
-
-  static bool _isOfflineFirestoreError(FirebaseException error) => const {
-    'unavailable',
-    'deadline-exceeded',
-    'network-request-failed',
-  }.contains(error.code);
 
   static Future<bool> _hasPendingTimeDepositAction(String walletId) async {
     final user = FirebaseAuth.instance.currentUser;
@@ -1433,7 +1467,7 @@ class WalletService {
         TimeDepositSettlementStatus.queued,
       );
     }
-    if (queueIfOffline && !await _deviceHasConnection()) {
+    if (queueIfOffline && !await deviceIsOnline()) {
       if (wallets.isEmpty) {
         throw ArgumentError(
           'Load the available wallets before queuing a claim.',
@@ -1554,7 +1588,7 @@ class WalletService {
             : TimeDepositSettlementStatus.alreadyHandled,
       );
     } on FirebaseException catch (error) {
-      if (!queueIfOffline || !_isOfflineFirestoreError(error)) rethrow;
+      if (!queueIfOffline || !isOfflineFirestoreError(error)) rethrow;
       return _queueTimeDepositAction(wallet.id, {
         'actionId': actionId,
         'type': 'claim',
@@ -1640,7 +1674,7 @@ class WalletService {
         TimeDepositSettlementStatus.queued,
       );
     }
-    if (queueIfOffline && !await _deviceHasConnection()) {
+    if (queueIfOffline && !await deviceIsOnline()) {
       if (!includeInterest && interestCents > 0) {
         _checkMaturedTimeDepositDestinations(
           timeDeposit: wallet,
@@ -1816,7 +1850,7 @@ class WalletService {
         renewedWalletId: renewedWalletId,
       );
     } on FirebaseException catch (error) {
-      if (!queueIfOffline || !_isOfflineFirestoreError(error)) rethrow;
+      if (!queueIfOffline || !isOfflineFirestoreError(error)) rethrow;
       return _queueTimeDepositAction(wallet.id, {
         'actionId': actionId,
         'type': 'renew',

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../utils/categories.dart';
 import '../utils/date_format.dart';
 import '../utils/money_format.dart';
 import 'app_transaction.dart';
@@ -16,7 +17,8 @@ import 'wallet.dart';
 ///
 /// Each tip says what to do with the user's own figures: bills against the
 /// money held, how long the money lasts, what installments take from income,
-/// what to save, and where spending can come down. Reports' Insights already
+/// what to save, where spending can come down, spare cash that could earn
+/// interest, and what service charges cost. Reports' Insights already
 /// give the shares and the month's totals, so tips don't repeat them. This is
 /// the one place tips come from: tips gathered from trusted sources, or from
 /// a trained model, can take over here later without Reports changing.
@@ -38,6 +40,8 @@ List<String> moneyTipsFor(
     ?_smallBuys(records, filipino),
     ?_biggestSpend(records, filipino),
     ?_safetyFund(records, filipino),
+    ?_idleCash(records, filipino),
+    ?_fees(records, filipino),
   ];
   if (tips.isEmpty && records.transactions.isEmpty) {
     tips.add(
@@ -47,7 +51,10 @@ List<String> moneyTipsFor(
           : 'Track every expense for one week, even the small ones. They are '
                 'the easiest to forget.',
     );
-  } else if (tips.isEmpty && saveFirst) {
+  } else if (saveFirst &&
+      tips.length < limit &&
+      _saveFromIncome(records, filipino) == null) {
+    // The habit that helps everyone, when there is room for it.
     tips.add(
       filipino
           ? 'Magtabi ng ipon pagdating ng kita, bago gumastos. Mas madaling '
@@ -376,6 +383,77 @@ String? _safetyFund(FinanceSnapshot records, bool filipino) {
   return 'Your savings of $has cover $lasts of your usual spending. For '
       'emergencies, aim for 3 months, about $target. An Emergency fund goal '
       'helps you build it.';
+}
+
+/// Cash on hand well beyond what a month of spending and this month's bills
+/// need, while a bank or e-wallet the user already has pays interest: the
+/// extra is safer there, and it earns.
+String? _idleCash(FinanceSnapshot records, bool filipino) {
+  final cash = records.wallets
+      .where((w) => !w.archived && !w.isSetAside && w.type == WalletType.cash)
+      .fold<double>(0, (sum, w) => sum + w.balance);
+  final usual = records.usualDailySpending;
+  if (cash <= 0 || usual <= 0) return null;
+
+  Wallet? best;
+  for (final wallet in records.wallets) {
+    if (wallet.isSetAside || !wallet.paysRegularInterest) continue;
+    if (best == null ||
+        wallet.annualInterestRatePercent! > best.annualInterestRatePercent!) {
+      best = wallet;
+    }
+  }
+  if (best == null) return null;
+
+  final keep = usual * 30 + records.safeToSpend.billsDue;
+  final extra = ((cash - keep) / 1000).floor() * 1000.0;
+  if (extra < 5000) return null;
+
+  final rate = best.annualInterestRatePercent!;
+  final percent =
+      '${rate == rate.roundToDouble() ? rate.toStringAsFixed(0) : rate}%';
+  final earns = formatPeso(afterTax(extra * rate / 100).floorToDouble());
+  final has = formatPeso(cash);
+  final needs = formatPeso(keep.ceilToDouble());
+  final move = formatPeso(extra);
+  if (filipino) {
+    return 'May $has kang Cash on Hand, higit sa mga $needs na kailangan mo '
+        'para sa isang buwang gastos at bills. Kapag inilagay ang $move sa '
+        '${best.name} ($percent kada taon), kikita ito ng mga $earns sa isang '
+        'taon pagkatapos ng tax, at mas ligtas kaysa cash.';
+  }
+  return 'Cash on Hand holds $has, more than the $needs a month of spending '
+      'and bills needs. Putting $move in ${best.name} ($percent a year) earns '
+      'about $earns a year after tax, and it is safer than cash.';
+}
+
+/// Service charges paid this month for transfers and bills. Some can't be
+/// avoided, but each transfer can carry its own fee, so fewer of them means
+/// fewer fees.
+String? _fees(FinanceSnapshot records, bool filipino) {
+  final month = ReportPeriod.monthOf(records.now);
+  final fees = records.transactions
+      .where(
+        (t) =>
+            t.type == TransactionType.expense &&
+            t.label == serviceChargeCategory &&
+            month.contains(t.date) &&
+            !t.date.isAfter(records.now),
+      )
+      .toList();
+  final total = fees.fold<double>(0, (sum, t) => sum + t.amount);
+  if (fees.length < 2 || total < 50) return null;
+
+  final paid = formatPeso(total);
+  if (filipino) {
+    return '$paid na ang napunta sa service charge ngayong buwan, sa '
+        '${fees.length} na transfer o bayad. Maaaring may sariling singil ang '
+        'bawat isa, kaya mas kaunti ang babayarang singil kung pagsasamahin sa '
+        'mas kaunti pero mas malalaking transfer.';
+  }
+  return '$paid went to service charges this month, over ${fees.length} '
+      'transfers or payments. Each one can have its own fee, so making fewer, '
+      'bigger transfers means paying fewer fees.';
 }
 
 /// Everything spent in a day on average, bills included, over the last 30

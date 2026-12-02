@@ -257,8 +257,13 @@ class WalletSplitPicker extends StatefulWidget {
     this.limits,
     this.tooMuchMessage,
     this.allowBoth = true,
+    this.shownAmounts,
     super.key,
   });
+
+  /// For money coming in: the amount to show for each wallet, with what it
+  /// is, in place of what the wallet has free, such as a goal's money in it.
+  final ({Map<String, double> amounts, String label})? shownAmounts;
 
   /// Every wallet; the ones that cannot be used here are left out.
   final List<Wallet> wallets;
@@ -528,9 +533,113 @@ class _WalletSplitPickerState extends State<WalletSplitPicker> {
     _listedAllAccounts = true;
   }
 
+  /// The wallet left out changed, as when a transfer's From is switched. The
+  /// wallet now left out hands its place, and what was typed for it, to the
+  /// one just freed, and a choice left with no wallet moves to one that has
+  /// some, so nothing has to be picked again and no empty row is left.
+  void _followExclusion({required String? freedId}) {
+    final excludedId = widget.excludeWalletId;
+    final option = _option;
+    final accountIds = {for (final wallet in _accountWallets) wallet.id};
+    final freed = _eligible.where((wallet) => wallet.id == freedId).firstOrNull;
+    final freedIsAccount = freed != null && accountIds.contains(freed.id);
+    final freedIsCash = freed != null && isCashOnHand(freed);
+    var carried = 0.0;
+
+    final cash = _controllers[excludedId];
+    if (cash != null) {
+      if (option?.showsCash == true && !_hiddenCash.contains(excludedId)) {
+        carried += _amountFrom(cash);
+      }
+      _quiet = true;
+      cash.clear();
+      _quiet = false;
+      if (_prefilled == cash) _prefilled = null;
+    }
+    for (final row in [..._accountRows]) {
+      if (row.walletId != excludedId) continue;
+      if (freedIsAccount &&
+          !_accountRows.any((other) => other.walletId == freed.id)) {
+        // The row, its amount and fee, now go to the wallet just freed.
+        row.walletId = freed.id;
+        continue;
+      }
+      if (option?.showsBank == true) carried += _amountFrom(row.controller);
+      _dropRow(row);
+    }
+
+    if (freedIsAccount) {
+      final row = _accountRows
+          .where((row) => row.walletId == freed.id)
+          .firstOrNull;
+      if (row == null && (_listedAllAccounts || carried > 0)) {
+        _accountRows.add(_newRow(freed.id, carried));
+      } else if (row != null && carried > 0) {
+        _quiet = true;
+        row.controller.text = formatAmountInput(
+          _amountFrom(row.controller) + carried,
+        );
+        _quiet = false;
+      }
+    } else if (freedIsCash && carried > 0) {
+      _hiddenCash.remove(freed.id);
+      final controller = _controllerFor(freed.id);
+      _quiet = true;
+      controller.text = formatAmountInput(_amountFrom(controller) + carried);
+      _quiet = false;
+    }
+
+    final hasCash = _eligible.any(isCashOnHand);
+    final hasBank = _accountWallets.isNotEmpty;
+    if (carried > 0 && (freedIsAccount || freedIsCash)) {
+      // The choice follows where the money now is.
+      final cashTyped =
+          freedIsCash ||
+          (option?.showsCash == true &&
+              _eligible.any(
+                (wallet) =>
+                    isCashOnHand(wallet) &&
+                    !_hiddenCash.contains(wallet.id) &&
+                    _amountFrom(_controllers[wallet.id]) > 0,
+              ));
+      final bankTyped =
+          freedIsAccount ||
+          (option?.showsBank == true &&
+              _accountRows.any(
+                (row) =>
+                    accountIds.contains(row.walletId) &&
+                    _amountFrom(row.controller) > 0,
+              ));
+      _option = cashTyped && bankTyped && widget.allowBoth
+          ? WalletGroupChoice.both
+          : freedIsCash || !bankTyped
+          ? WalletGroupChoice.cash
+          : WalletGroupChoice.bank;
+    } else if (option != null &&
+        option != WalletGroupChoice.savings &&
+        ((option.showsCash && !hasCash) || (option.showsBank && !hasBank))) {
+      _option = option.showsCash && hasCash
+          ? WalletGroupChoice.cash
+          : option.showsBank && hasBank
+          ? WalletGroupChoice.bank
+          : hasCash
+          ? WalletGroupChoice.cash
+          : hasBank
+          ? WalletGroupChoice.bank
+          : null;
+    }
+    // Reported once this build is done, as the parent is building now.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _emit();
+    });
+  }
+
   @override
   void didUpdateWidget(WalletSplitPicker old) {
     super.didUpdateWidget(old);
+    if (old.excludeWalletId != widget.excludeWalletId) {
+      _followExclusion(freedId: old.excludeWalletId);
+    }
     // Cash on Hand or Cash in Bank chosen before the total was typed: it
     // fills in now.
     if (old.target <= 0 && widget.target > 0 && _prefilled == null) {
@@ -761,16 +870,20 @@ class _WalletSplitPickerState extends State<WalletSplitPicker> {
   }
 
   void _removeAccount(_AccountRow row) {
+    setState(() => _dropRow(row));
+    _emit();
+  }
+
+  void _dropRow(_AccountRow row) {
     row.controller.removeListener(_report);
     row.fee.removeListener(_report);
-    setState(() => _accountRows.remove(row));
+    _accountRows.remove(row);
     if (_prefilled == row.controller) _prefilled = null;
     // Its fields leave the screen in this frame; disposing waits for that.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       row.controller.dispose();
       row.fee.dispose();
     });
-    _emit();
   }
 
   void _changeAccount(_AccountRow row, String? walletId) {
@@ -1034,6 +1147,15 @@ class _WalletSplitPickerState extends State<WalletSplitPicker> {
     final kind = fundingWalletKind(wallet);
 
     if (!_paysOut) {
+      if (widget.shownAmounts case final shown?) {
+        return [
+          Text(
+            '$kind · ${formatPeso(shown.amounts[wallet.id] ?? 0)} '
+            '${shown.label}',
+            style: note,
+          ),
+        ];
+      }
       final held = goalMoneyInWallet(widget.goals, wallet.id);
       return [
         Text(
@@ -1309,7 +1431,8 @@ class _WalletSplitPickerState extends State<WalletSplitPicker> {
                     for (final account in accounts)
                       account.id: _paysOut
                           ? _room(account)
-                          : freeInWallet(account, widget.goals),
+                          : widget.shownAmounts?.amounts[account.id] ??
+                                freeInWallet(account, widget.goals),
                   },
                   goals: widget.goals,
                   label: 'Account',

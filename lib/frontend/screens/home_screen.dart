@@ -32,8 +32,10 @@ import '../widgets/quick_action_tile.dart';
 import '../widgets/safe_to_spend_bar.dart';
 import '../widgets/safe_to_spend_card.dart';
 import '../widgets/spending_chart.dart';
+import '../widgets/sync_status_line.dart';
 import '../widgets/transaction_row.dart';
 import '../widgets/due_soon_notice.dart';
+import '../widgets/interest_due_notice.dart';
 import '../widgets/matured_savings_notice.dart';
 import '../widgets/dashboard_tip.dart';
 import '../widgets/transfer_sheet.dart';
@@ -53,7 +55,6 @@ import 'reminders_screen.dart';
 import 'reports_screen.dart';
 import 'set_aside_screen.dart';
 import 'voice_recognition_screen.dart';
-import 'wallet_detail_screen.dart';
 import 'transactions_screen.dart';
 import 'wallets_screen.dart';
 
@@ -354,6 +355,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'Here is your financial overview.',
           style: TextStyle(color: colors.textBody, fontSize: 14),
         ),
+        const SyncStatusLine(),
         const SizedBox(height: 20),
 
         // The money the user has right now comes first: cash on hand plus
@@ -371,6 +373,15 @@ class _HomeScreenState extends State<HomeScreen> {
               showFigure: false,
               belowCard: _belowCard,
             ),
+        // An account that has likely paid interest the user hasn't added,
+        // unless interest reminders are turned off.
+        if (_reminders.isOn(ReminderKind.interest))
+          InterestDueNotice(
+            wallets: wallets ?? const [],
+            transactions: transactions ?? const [],
+            today: now,
+            onAdded: () => setState(() => _refreshKey++),
+          ),
         const SizedBox(height: 25),
         _SectionTitle(
           'Quick Actions',
@@ -749,7 +760,6 @@ class _TotalBalanceCard extends StatelessWidget {
     required String empty,
     bool explainsGoals = false,
   }) {
-    final navigator = Navigator.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -910,80 +920,64 @@ class _TotalBalanceCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(14),
                             side: BorderSide(color: colors.border),
                           ),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: () {
-                              Navigator.pop(sheetContext);
-                              navigator.push(
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      WalletDetailScreen(wallet: wallet),
-                                ),
-                              );
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      color: colors.primaryTint,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Image.asset(wallet.iconAsset),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: colors.primaryTint,
+                                    shape: BoxShape.circle,
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          wallet.name,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            color: colors.textPrimary,
-                                          ),
+                                  child: Image.asset(wallet.iconAsset),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        wallet.name,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.textPrimary,
                                         ),
+                                      ),
+                                      Text(
+                                        wallet.type.label,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.textMuted,
+                                        ),
+                                      ),
+                                      // What goals hold here, so the
+                                      // amount beside it adds up.
+                                      if (wallet.balance - _free(wallet) >
+                                          0.005)
                                         Text(
-                                          wallet.type.label,
+                                          '${formatPeso(wallet.balance - _free(wallet), masked: masked)} '
+                                          'set aside for goals',
                                           style: TextStyle(
                                             fontSize: 12,
                                             color: colors.textMuted,
                                           ),
                                         ),
-                                        // What goals hold here, so the
-                                        // amount beside it adds up.
-                                        if (wallet.balance - _free(wallet) >
-                                            0.005)
-                                          Text(
-                                            '${formatPeso(wallet.balance - _free(wallet), masked: masked)} '
-                                            'set aside for goals',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: colors.textMuted,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 8),
-                                  MoneyText(
-                                    _free(wallet),
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: colors.textPrimary,
-                                    ),
+                                ),
+                                const SizedBox(width: 8),
+                                MoneyText(
+                                  _free(wallet),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: colors.textPrimary,
                                   ),
-                                  Icon(
-                                    Icons.chevron_right,
-                                    color: colors.textMuted,
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),

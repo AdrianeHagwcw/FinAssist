@@ -273,20 +273,6 @@ class _SetAsideScreenState extends State<SetAsideScreen> {
       children: [
         _TotalCard(
           total: available,
-          // From Savings, money comes out of savings into everyday wallets.
-          onTransfer: () => showTransferSheet(
-            context,
-            fromSavings: true,
-            wallets: widget.wallets == null
-                ? WalletService.watchWallets()
-                : Stream.value(wallets),
-            initialWallets: wallets,
-            transactions:
-                widget.transactions ??
-                (widget.wallets == null
-                    ? WalletService.watchTransactions()
-                    : Stream.value(const <AppTransaction>[])),
-          ),
           parts: [
             if (locked > 0) ...[
               (
@@ -309,30 +295,51 @@ class _SetAsideScreenState extends State<SetAsideScreen> {
         ),
         const SizedBox(height: 24),
         ..._records(wallets, goals: goals, goalsLoaded: goalsLoaded),
+        // Blue, just above the green Add Savings, so the two read apart.
+        // From Savings, money comes out of savings into everyday wallets.
+        SizedBox(
+          height: 52,
+          child: ElevatedButton(
+            key: const Key('savings-transfer'),
+            onPressed: () => showTransferSheet(
+              context,
+              fromSavings: true,
+              wallets: widget.wallets == null
+                  ? WalletService.watchWallets()
+                  : Stream.value(wallets),
+              initialWallets: wallets,
+              transactions:
+                  widget.transactions ??
+                  (widget.wallets == null
+                      ? WalletService.watchTransactions()
+                      : Stream.value(const <AppTransaction>[])),
+            ),
+            style: openButtonStyle(),
+            child: const Text(
+              'Transfer',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _addRecordButton(wallets, goals: goals),
       ],
     );
   }
 }
 
-/// What is saved, at the top of Savings: the total, how it splits, and,
-/// under the card rather than on it, the way to move it.
+/// What is saved, at the top of Savings: the total and how it splits. The
+/// way to move it sits at the bottom, above Add Savings.
 ///
-/// The screen's title already says Savings, so the card does not repeat it,
-/// and the green button stays off the blue so the two never fight.
+/// The screen's title already says Savings, so the card does not repeat it.
 class _TotalCard extends StatelessWidget {
-  const _TotalCard({
-    required this.total,
-    this.parts = const [],
-    this.onTransfer,
-  });
+  const _TotalCard({required this.total, this.parts = const []});
 
   final double total;
 
   /// How the total splits, or what is held apart from it, each in a tile
   /// under it. Empty when there is nothing to split.
   final List<({String label, double amount, IconData icon})> parts;
-  final VoidCallback? onTransfer;
 
   @override
   Widget build(BuildContext context) {
@@ -429,17 +436,6 @@ class _TotalCard extends StatelessWidget {
             ],
           ),
         ),
-        if (onTransfer != null) ...[
-          const SizedBox(height: 12),
-          ElevatedButton(
-            onPressed: onTransfer,
-            style: confirmButtonStyle(),
-            child: const Text(
-              'Transfer',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
       ],
     );
   }

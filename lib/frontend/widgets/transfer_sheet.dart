@@ -4,6 +4,7 @@ import '../../backend/models/app_transaction.dart';
 import '../../backend/models/goal.dart';
 import '../../backend/models/transfer_direction.dart';
 import '../../backend/models/wallet.dart';
+import '../../backend/services/goal_service.dart';
 import '../../backend/services/wallet_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_buttons.dart';
@@ -25,6 +26,7 @@ Future<bool> showTransferSheet(
   String? toWalletId,
   double? initialAmount,
   bool fromSavings = false,
+  Goal? goal,
 }) async {
   final saved = await showModalBottomSheet<bool>(
     context: context,
@@ -43,6 +45,7 @@ Future<bool> showTransferSheet(
       initialToWalletId: toWalletId,
       initialAmount: initialAmount,
       fromSavings: fromSavings,
+      goal: goal,
     ),
   );
 
@@ -61,11 +64,16 @@ class TransferSheet extends StatefulWidget {
     this.initialToWalletId,
     this.initialAmount,
     this.fromSavings = false,
+    this.goal,
     super.key,
   });
 
   /// Replaces the live wallet list. Used by tests, which can't load Firebase.
   final Stream<List<Wallet>>? wallets;
+
+  /// Opened from a goal: only that goal's money moves, out of the everyday
+  /// wallets it sits in, and it stays set aside for the goal where it lands.
+  final Goal? goal;
 
   /// Opened from Savings: the money comes out of a savings record (a time
   /// deposit only once it has matured) and goes into everyday wallets.
@@ -90,6 +98,7 @@ class TransferSheet extends StatefulWidget {
     required Map<String, double> to,
     required double serviceCharge,
     required double interestAmount,
+    required Map<String, double> chargedTo,
   })?
   onSave;
 
@@ -124,6 +133,43 @@ class _TransferSheetState extends State<TransferSheet>
   /// The charge as typed, or zero while it is blank or not an amount.
   double get _charge => ServiceChargeField.amountOf(_chargeController);
 
+  /// The one wallet in this transfer the user picked to pay the charge.
+  /// Nothing is taken for it on its own.
+  String? _feeWalletId;
+
+  /// The wallets in this transfer: where it comes from, then where it goes.
+  /// Only these can pay its charge, one of them, never a whole group.
+  List<Wallet> _involved(Wallet source, List<Wallet> wallets) => [
+    source,
+    for (final wallet in wallets)
+      if (wallet.id != source.id && (_to[wallet.id] ?? 0) > 0) wallet,
+  ];
+
+  /// The wallet paying the charge, while it is still in the transfer.
+  Wallet? _feePayer(Wallet source, List<Wallet> wallets) => _involved(
+    source,
+    wallets,
+  ).where((wallet) => wallet.id == _feeWalletId).firstOrNull;
+
+  /// What [wallet] can pay the charge from: its spendable money once the
+  /// transfer is done. A goal's money, moving or arriving, never counts.
+  double _feeRoom(
+    Wallet wallet,
+    Wallet source,
+    List<AppTransaction>? transactions,
+  ) {
+    final free = _freeFor(wallet, transactions);
+    if (_goal != null) return free;
+    final room = wallet.id == source.id
+        ? free - _total
+        : free + (_to[wallet.id] ?? 0);
+    return room.clamp(0.0, double.infinity).toDouble();
+  }
+
+  /// Who pays the charge: the one wallet picked, or none.
+  Map<String, double> _chargedTo(Wallet? payer) =>
+      _charge <= 0 || payer == null ? const {} : {payer.id: _charge};
+
   late String? _fromId = widget.initialFromWalletId;
 
   /// How much goes into each wallet, by id.
@@ -148,14 +194,29 @@ class _TransferSheetState extends State<TransferSheet>
     super.dispose();
   }
 
+  /// The goal as it is now, so money it gets while the sheet is open shows.
+  Goal? get _goal {
+    final goal = widget.goal;
+    if (goal == null) return null;
+    return heldGoals.where((g) => g.id == goal.id).firstOrNull ?? goal;
+  }
+
+  /// What the goal holds in [wallet].
+  double _goalHeldIn(Wallet wallet) => goalHeldByWallet(_goal!)[wallet.id] ?? 0;
+
   List<Wallet> _transferSources(List<Wallet> wallets) => [
     for (final wallet in wallets)
       if (canBeTransferSource(wallet) &&
-          (!widget.fromSavings || wallet.isSetAside) &&
-          (!wallet.isSetAside ||
-              wallet.isDemandDeposit ||
-              wallet.savingsType == SavingsKind.savingsDeposit ||
-              wallet.isTimeDeposit))
+          (_goal != null
+              // Only the everyday wallets holding the goal's money. Goal
+              // money in a savings record moves with Savings' own Transfer,
+              // which writes down its interest first.
+              ? !wallet.isSetAside && _goalHeldIn(wallet) > 0.005
+              : (!widget.fromSavings || wallet.isSetAside) &&
+                    (!wallet.isSetAside ||
+                        wallet.isDemandDeposit ||
+                        wallet.savingsType == SavingsKind.savingsDeposit ||
+                        wallet.isTimeDeposit)))
         wallet,
   ];
 
@@ -186,9 +247,18 @@ class _TransferSheetState extends State<TransferSheet>
   double _balanceFor(Wallet wallet, List<AppTransaction>? transactions) =>
       wallet.balance + _interestFor(wallet, transactions);
 
+  /// The goals holding money, with this sheet's own goal always among them,
+  /// so its money is never counted as free while the goals are loading.
+  List<Goal> get _goalsHolding => [
+    ...heldGoals,
+    if (widget.goal case final goal?
+        when !heldGoals.any((held) => held.id == goal.id))
+      goal,
+  ];
+
   double _freeFor(Wallet wallet, List<AppTransaction>? transactions) =>
       (_balanceFor(wallet, transactions) -
-              goalMoneyInWallet(heldGoals, wallet.id))
+              goalMoneyInWallet(_goalsHolding, wallet.id))
           .clamp(0.0, double.infinity)
           .toDouble();
 
@@ -218,11 +288,35 @@ class _TransferSheetState extends State<TransferSheet>
     if (into != null) return into;
     if (_total <= 0) return 'Choose where it goes, then enter how much.';
 
-    // The service charge comes out of the same wallet, so it counts too.
+    // The charge is spending: the one wallet picked pays it, from its
+    // spendable money, never from a goal's money. With none picked yet, the
+    // dropdown says so itself.
+    final goal = _goal;
     final charge = _charge;
-    final total = _total + charge;
-    final withCharge = charge > 0
-        ? 'With the ${formatPeso(charge)} service charge, that is '
+    final payer = _feePayer(source, wallets);
+    final feeRoom = payer == null ? 0.0 : _feeRoom(payer, source, transactions);
+    final feeProblem = charge <= 0 || payer == null
+        ? null
+        : charge > feeRoom + 0.005
+        ? '${payer.name} only has ${formatPeso(feeRoom)} free to pay the '
+              '${formatPeso(charge)} service charge.'
+        : null;
+    if (goal != null) {
+      final held = _goalHeldIn(source);
+      if (_total > held + 0.005) {
+        return '${goal.name} only has ${formatPeso(held)} in ${source.name}.';
+      }
+      if (_total > source.balance + 0.005) {
+        return '${source.name} only holds ${formatPeso(source.balance)}.';
+      }
+      return feeProblem;
+    }
+
+    // The charge may be paid from the From wallet, so it counts too.
+    final fromCharge = _chargedTo(payer)[source.id] ?? 0.0;
+    final total = _total + fromCharge;
+    final withCharge = fromCharge > 0
+        ? 'With the ${formatPeso(fromCharge)} service charge, that is '
               '${formatPeso(total)}. '
         : '';
     final balance = _balanceFor(source, transactions);
@@ -237,7 +331,7 @@ class _TransferSheetState extends State<TransferSheet>
           'The other ${formatPeso(balance - free)} is set aside for '
           'goals.';
     }
-    return null;
+    return feeProblem;
   }
 
   void _save(
@@ -260,6 +354,10 @@ class _TransferSheetState extends State<TransferSheet>
     }
 
     final charge = _charge;
+    final payer = _feePayer(source, wallets);
+    // A charge is never taken without the wallet that pays it.
+    if (charge > 0 && payer == null) return;
+    final chargedTo = _chargedTo(payer);
     final interest = _interestFor(source, transactions);
     if (widget.onSave != null) {
       widget.onSave!(
@@ -267,12 +365,22 @@ class _TransferSheetState extends State<TransferSheet>
         to: _to,
         serviceCharge: charge,
         interestAmount: _usesCalculatedInterest(source) ? interest : 0,
+        chargedTo: chargedTo,
+      );
+    } else if (_goal case final goal?) {
+      GoalService.transferGoalMoney(
+        goal,
+        from: source.id,
+        to: _to,
+        serviceCharges: chargedTo,
+        wallets: wallets,
       );
     } else if (_usesCalculatedInterest(source)) {
       WalletService.recordSavingsDepositTransfer(
         wallet: source,
         to: _to,
         serviceCharge: charge,
+        chargedTo: chargedTo,
         transactions: transactions ?? const [],
       );
     } else {
@@ -280,6 +388,7 @@ class _TransferSheetState extends State<TransferSheet>
         fromWalletId: source.id,
         to: _to,
         serviceCharge: charge,
+        chargedTo: chargedTo,
         wallets: wallets,
       );
     }
@@ -332,9 +441,15 @@ class _TransferSheetState extends State<TransferSheet>
                   final free = source == null
                       ? null
                       : _freeFor(source, transactions);
+                  final goal = _goal;
+                  // A goal's money only moves between the wallets already
+                  // holding it.
+                  final destinations = goal != null ? sources : wallets;
                   final balances = {
                     for (final wallet in sources)
-                      wallet.id: _freeFor(wallet, transactions),
+                      wallet.id: goal != null
+                          ? _goalHeldIn(wallet)
+                          : _freeFor(wallet, transactions),
                   };
                   final error = triedToSave
                       ? _problem(
@@ -373,7 +488,10 @@ class _TransferSheetState extends State<TransferSheet>
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          widget.fromSavings
+                          goal != null
+                              ? 'Move ${goal.name}\'s money to another wallet. '
+                                    'It stays set aside for ${goal.name}.'
+                              : widget.fromSavings
                               ? 'Move money out of your savings into your '
                                     'wallets.'
                               : 'Move money you already have from one wallet '
@@ -384,12 +502,18 @@ class _TransferSheetState extends State<TransferSheet>
                           ),
                         ),
                         const SizedBox(height: 20),
-                        if (widget.fromSavings &&
+                        if ((widget.fromSavings || goal != null) &&
                             (sources.isEmpty ||
-                                !wallets.any(
-                                  (w) => !w.archived && !w.isSetAside,
+                                !destinations.any(
+                                  (w) =>
+                                      !w.archived &&
+                                      !w.isSetAside &&
+                                      w.id != from,
                                 )))
-                          _NothingToMove(noSavings: sources.isEmpty)
+                          _NothingToMove(
+                            noSavings: sources.isEmpty,
+                            goalName: goal?.name,
+                          )
                         else if (sources.isEmpty || wallets.length < 2)
                           _NeedsTwoWallets(walletCount: sources.length)
                         else ...[
@@ -404,6 +528,9 @@ class _TransferSheetState extends State<TransferSheet>
                             displayBalances: balances,
                             helper: source == null
                                 ? null
+                                : goal != null
+                                ? '${goal.name} has ${formatPeso(_goalHeldIn(source))} '
+                                      'in ${source.name}.'
                                 : _usesCalculatedInterest(source) &&
                                       transactions == null
                                 ? transactionsFailed
@@ -429,13 +556,23 @@ class _TransferSheetState extends State<TransferSheet>
                           const SizedBox(height: 16),
                           WalletSplitPicker(
                             key: const ValueKey('transfer-to'),
-                            wallets: wallets,
+                            wallets: destinations,
                             goals: heldGoals,
                             purpose: SplitPurpose.receiving,
                             question: 'Where is it going?',
-                            // From Savings it goes to everyday wallets only.
-                            includeSavings: !widget.fromSavings,
-                            showSavingsGroup: !widget.fromSavings,
+                            // From Savings, and a goal's money, go to everyday
+                            // wallets only.
+                            includeSavings: !widget.fromSavings && goal == null,
+                            // Each wallet shows the goal's money in it, the
+                            // same as the goal screen, not what it has free.
+                            shownAmounts: goal == null
+                                ? null
+                                : (
+                                    amounts: goalHeldByWallet(goal),
+                                    label: 'for ${goal.name}',
+                                  ),
+                            showSavingsGroup:
+                                !widget.fromSavings && goal == null,
                             excludeWalletId: from,
                             initialAmounts: _to,
                             totalLabel: 'Moving',
@@ -444,6 +581,34 @@ class _TransferSheetState extends State<TransferSheet>
                           ),
                           const SizedBox(height: 8),
                           ServiceChargeField(controller: _chargeController),
+                          // The user picks the one wallet in this transfer
+                          // that pays it, by name, never a group or both:
+                          // nothing is taken on its own.
+                          if (_charge > 0 && source != null) ...[
+                            const SizedBox(height: 16),
+                            WalletPicker(
+                              key: const ValueKey('transfer-fee-from'),
+                              wallets: _involved(source, wallets),
+                              selectedId: _feeWalletId,
+                              label: 'Service charge paid from',
+                              // The From wallet may be a savings record.
+                              allowed: WalletPurpose.values.toSet(),
+                              displayBalances: {
+                                for (final wallet in _involved(source, wallets))
+                                  wallet.id: _feeRoom(
+                                    wallet,
+                                    source,
+                                    transactions,
+                                  ),
+                              },
+                              helper:
+                                  'Only the wallets in this transfer. It comes '
+                                  'out of their spendable money, never goal '
+                                  'money.',
+                              onChanged: (id) =>
+                                  setState(() => _feeWalletId = id),
+                            ),
+                          ],
                           const SizedBox(height: 16),
                           if (error != null) ...[
                             Text(
@@ -467,7 +632,8 @@ class _TransferSheetState extends State<TransferSheet>
                                 transactions,
                                 transactionsFailed: transactionsFailed,
                               ),
-                              style: confirmButtonStyle(),
+                              // Blue, as on the goal and Savings screens.
+                              style: openButtonStyle(),
                               child: const Text(
                                 'Transfer',
                                 style: TextStyle(
@@ -522,19 +688,29 @@ class _NeedsTwoWallets extends StatelessWidget {
   }
 }
 
-/// Opened from Savings with nothing to move: no savings ready yet (a time
-/// deposit waits for its maturity date), or no wallet to move it into.
+/// Opened from Savings or a goal with nothing to move: no savings ready yet
+/// (a time deposit waits for its maturity date), none of the goal's money in
+/// an everyday wallet, or no wallet to move it into (for a goal, a second
+/// wallet already holding its money).
 class _NothingToMove extends StatelessWidget {
-  const _NothingToMove({required this.noSavings});
+  const _NothingToMove({required this.noSavings, this.goalName});
 
   final bool noSavings;
+  final String? goalName;
 
   @override
   Widget build(BuildContext context) {
+    final goalName = this.goalName;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Text(
-        noSavings
+        goalName != null
+            ? noSavings
+                  ? 'None of $goalName\'s money is in a wallet it can be '
+                        'moved from here.'
+                  : 'All of $goalName\'s money is in one wallet, so there is '
+                        'nowhere to move it.'
+            : noSavings
             ? 'No savings are ready to move. A time deposit can be moved once '
                   'it matures.'
             : 'Add a wallet first, so the money has somewhere to go.',

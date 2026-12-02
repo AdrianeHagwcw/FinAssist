@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/app_transaction.dart';
+import 'firestore_write.dart';
 
 /// Brings records written before wallets existed into the one ledger.
 ///
@@ -101,14 +102,19 @@ class LegacyMigration {
         batch.set(transactions.doc(record.id), record.data);
       }
 
-      await batch.commit();
+      // Saved on the phone at once and uploaded when it can; waiting for the
+      // server would never end offline. A repeat run skips what is there.
+      commitFirestoreWrite(batch.commit(), 'copy older records');
     }
 
-    await _profile.set({
-      'legacyImportedAt': FieldValue.serverTimestamp(),
-      'legacyImportedCount': pending.length,
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    commitFirestoreWrite(
+      _profile.set({
+        'legacyImportedAt': FieldValue.serverTimestamp(),
+        'legacyImportedCount': pending.length,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)),
+      'note older records copied',
+    );
 
     return pending.length;
   }

@@ -4,11 +4,11 @@ import '../../backend/models/wallet.dart';
 import '../../backend/services/wallet_service.dart';
 import '../theme/app_buttons.dart';
 import '../theme/app_colors.dart';
+import '../../backend/utils/date_format.dart';
 import '../../backend/utils/money_format.dart';
 import 'check_after_save.dart';
 import 'dialog_kit.dart';
 import 'interest_breakdown.dart';
-import 'item_card.dart';
 import 'savings_form_parts.dart';
 
 /// Asks how much interest [wallet] paid and adds it as income there.
@@ -73,7 +73,9 @@ class _AddInterestSheetState extends State<AddInterestSheet>
         ? ''
         : formatAmountInput(_expected),
   );
-  late DateTime _date = DateTime(_today.year, _today.month, _today.day);
+  // Now, so it sits with the day's other entries in the order it was added,
+  // not at midnight below them.
+  late DateTime _date = _today;
 
   @override
   void initState() {
@@ -94,7 +96,7 @@ class _AddInterestSheetState extends State<AddInterestSheet>
       firstDate: DateTime(_today.year - 1),
       lastDate: _today,
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked != null) setState(() => _date = keepTimeOfDay(picked, _date));
   }
 
   double? get _amount =>
@@ -227,131 +229,6 @@ class _AddInterestSheetState extends State<AddInterestSheet>
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// What an account pays in interest and how often, with the button to add
-/// what came in. Shown on the page of an account that pays it regularly.
-class InterestCard extends StatelessWidget {
-  const InterestCard({
-    required this.wallet,
-    this.onPayoutChanged,
-    this.onAdd,
-    super.key,
-  });
-
-  final Wallet wallet;
-
-  /// Replaces saving the new schedule. Used by tests.
-  final ValueChanged<InterestPayout>? onPayoutChanged;
-
-  /// Replaces opening the sheet. Used by tests.
-  final VoidCallback? onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final isSavingsDeposit =
-        wallet.isSetAside && wallet.savingsType == SavingsKind.savingsDeposit;
-    final payout = wallet.interestPayout;
-    final each = wallet.interestPerPayout;
-    final rate = wallet.annualInterestRatePercent!;
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colors.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Image.asset(
-                // The app's interest icon, as on the Cash Summary.
-                'assets/icons/icons8-combo-chart-100.png',
-                width: 28,
-                height: 28,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Interest',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      isSavingsDeposit
-                          ? '${percentText(rate)} a year'
-                          : '${percentText(rate)} a year · paid '
-                                '${payout.label.toLowerCase()}',
-                      style: TextStyle(fontSize: 13, color: colors.textBody),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (each != null && !isSavingsDeposit) ...[
-            const SizedBox(height: 8),
-            // Paid daily, what is added is the month's total.
-            InterestBreakdown(
-              each,
-              earnedLabel: payout.isDaily
-                  ? 'Interest each month'
-                  : 'Interest each time',
-            ),
-            const SizedBox(height: 4),
-            ItemCardDetail(
-              'In a year, after tax',
-              'about ${formatPeso(afterTax(each * 12 / payout.remindEvery))}',
-            ),
-          ],
-          if (!isSavingsDeposit)
-            InterestPayoutPicker(
-              payout: payout,
-              onChanged: (choice) {
-                if (choice == payout) return;
-                (onPayoutChanged ??
-                    (next) =>
-                        WalletService.setInterestPayout(wallet, next))(choice);
-              },
-            ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              key: const Key('add-interest'),
-              onPressed:
-                  onAdd ?? () => showAddInterestSheet(context, wallet: wallet),
-              style: openButtonStyle(),
-              icon: const Icon(Icons.add),
-              label: const Text(
-                'Add Interest',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'FinAssist never adds interest by itself, so your balance keeps '
-            'matching your app.',
-            style: TextStyle(fontSize: 12, color: colors.textBody),
-          ),
-        ],
       ),
     );
   }

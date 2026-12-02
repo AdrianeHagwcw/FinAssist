@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../utils/date_format.dart';
 import '../utils/money_format.dart';
+import '../utils/ph_time.dart';
 import 'app_transaction.dart';
 import 'big_purchase.dart';
 import 'bill.dart';
@@ -869,7 +870,7 @@ ChatReply? _goalSavingsPlan(
     r'\b(daily|every day|everyday|per day|a day|araw-araw|araw araw|'
     r'bawat araw|kada araw)\b',
   ).hasMatch(normalized);
-  final currentDate = records?.today ?? DateTime.now();
+  final currentDate = records?.today ?? philippineNow();
   final today = DateTime(currentDate.year, currentDate.month, currentDate.day);
   final firstOfTargetMonth = DateTime(today.year, today.month + months, 1);
   final lastTargetMonthDay = DateTime(
@@ -1079,7 +1080,7 @@ ChatReply _formula(String text, FinanceSnapshot? records, bool fil) {
       'For an installment, each month = (cash price − down payment) ÷ the '
           'number of months. Each month is rounded to the centavo, and the '
           'last one takes the few centavos rounding leaves, so the payments '
-          'add up to the price exactly.\n\n'
+          'add up to exactly the cash price less the down payment.\n\n'
           'Remaining balance = total to pay − recorded payments. Part payments '
           'reduce the balance, but only fully paid scheduled payments count '
           'as completed. Next due date is the earliest unpaid scheduled payment. '
@@ -1089,7 +1090,7 @@ ChatReply _formula(String text, FinanceSnapshot? records, bool fil) {
       'Sa hulugan, bawat buwan = (cash price − down payment) ÷ bilang ng '
           'buwan. Bawat buwan ay binubuo hanggang centavo, at ang huling '
           'buwan ang tumatanggap ng natirang barya, kaya eksaktong katumbas '
-          'ng price ang lahat ng bayad.\n\n'
+          'ng cash price bawas ang down payment ang lahat ng bayad.\n\n'
           'Natitirang balance = kabuuang babayaran − mga naitalang bayad. '
           'Nababawasan ng partial na bayad ang balance, pero ang buong bayad '
           'lang na hulog ang itinuturing na tapos. Ang susunod na due date ay '

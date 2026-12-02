@@ -230,6 +230,17 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
     });
   }
 
+  /// Voice can't be used right now: the user types the expense on the usual
+  /// form instead.
+  void _typeInstead() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AddExpenseScreen(wallets: widget.wallets),
+      ),
+    );
+  }
+
   VoiceCommand _command(Iterable<String> categories) =>
       interpretVoiceCommand(_words, categories: categories);
 
@@ -606,6 +617,15 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
                             if (_step != _Step.problem) ...[
                               const SizedBox(height: 20),
                               const _Example(),
+                            ] else if (_problem == SpeechProblem.offline) ...[
+                              const SizedBox(height: 20),
+                              OutlinedButton.icon(
+                                key: const Key('voice-type-instead'),
+                                onPressed: _typeInstead,
+                                style: openOutlineStyle(context, height: 52),
+                                icon: const Icon(Icons.keyboard_outlined),
+                                label: const Text('Type it instead'),
+                              ),
                             ],
                           ],
                         ],
@@ -839,8 +859,9 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
         ),
         SpeechProblem.offline => (
           'No connection',
-          'Speech recognition on this phone needs the internet. Try again when '
-              "you're online, or type the expense instead.",
+          'Without the internet, voice entry works only in a language your '
+              "phone has downloaded for offline use, in its voice typing "
+              'settings. Try the other language below, or type it instead.',
         ),
         _ => (
           'Something went wrong',

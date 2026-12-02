@@ -46,7 +46,6 @@ import 'package:testapp/frontend/widgets/quick_add_sheet.dart';
 import 'package:testapp/frontend/screens/splash_screen.dart';
 import 'package:testapp/backend/services/launch_screen.dart';
 import 'package:testapp/frontend/screens/transactions_screen.dart';
-import 'package:testapp/frontend/screens/wallet_detail_screen.dart';
 import 'package:testapp/frontend/screens/wallets_screen.dart';
 import 'package:testapp/backend/services/legacy_migration.dart';
 import 'package:testapp/backend/services/transaction_export.dart';
@@ -1487,6 +1486,16 @@ void main() {
         archived: false,
         sortOrder: 0,
       );
+      final bank = Wallet(
+        id: 'bdo',
+        name: 'BDO',
+        type: WalletType.bank,
+        balance: 5000,
+        startingBalance: 5000,
+        receivesIncome: true,
+        archived: false,
+        sortOrder: 1,
+      );
       String? name;
       Map<String, double>? from;
       double? recorded;
@@ -1497,8 +1506,8 @@ void main() {
             theme: AppTheme.light,
             home: Scaffold(
               body: SetAsideRecordSheet(
-                wallets: [cash],
-                // ₱1,000 of the cash is a goal's.
+                wallets: [cash, bank],
+                // ₱1,000 of the bank's money is a goal's.
                 goals: Stream.value(const [
                   Goal(
                     id: 'g',
@@ -1507,7 +1516,7 @@ void main() {
                     savedAmount: 1000,
                     priority: 0,
                     status: GoalStatus.active,
-                    savedByWallet: {'cash': 1000},
+                    savedByWallet: {'bdo': 1000},
                   ),
                 ]),
                 onSave: (n, amount) => recorded = amount,
@@ -1550,23 +1559,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('set-aside-balance')), findsNothing);
       expect(find.text('Which wallets is it coming from?'), findsOneWidget);
+      // Savings are opened from a bank: no Both, and Cash on Hand gives
+      // nothing.
+      expect(find.text('Both'), findsNothing);
       await tester.tap(find.text('Cash on Hand'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('goal-funding-cash')), findsNothing);
+      await tester.tap(find.text('Cash in Bank'));
       await tester.pumpAndSettle();
 
       // Only what is free can move: ₱4,000, not the goal's ₱1,000.
-      await tester.enterText(
-        find.byKey(const Key('goal-funding-cash')),
-        '4500',
-      );
+      await tester.enterText(find.byKey(const Key('goal-funding-bdo')), '4500');
       await tester.pump();
-      expect(
-        find.textContaining('Only ₱4,000 in Cash is free'),
-        findsOneWidget,
-      );
-      await tester.enterText(
-        find.byKey(const Key('goal-funding-cash')),
-        '3000',
-      );
+      expect(find.textContaining('Only ₱4,000 in BDO is free'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('goal-funding-bdo')), '3000');
       await tester.pump();
       expect(find.text('Moving into this savings'), findsOneWidget);
 
@@ -1574,7 +1580,7 @@ void main() {
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pumpAndSettle();
       expect(name, 'Savings Deposit');
-      expect(from, {'cash': 3000});
+      expect(from, {'bdo': 3000});
       expect(recorded, isNull, reason: 'moved in, not typed in');
     });
 
@@ -1620,10 +1626,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final cash = Wallet(
-        id: 'cash',
-        name: 'Cash',
-        type: WalletType.cash,
+      final bank = Wallet(
+        id: 'bdo',
+        name: 'BDO',
+        type: WalletType.bank,
         balance: 1000,
         startingBalance: 1000,
         receivesIncome: true,
@@ -1638,7 +1644,7 @@ void main() {
             theme: AppTheme.light,
             home: Scaffold(
               body: SetAsideRecordSheet(
-                wallets: [cash],
+                wallets: [bank],
                 goals: Stream.value(const <Goal>[]),
                 onMoveIn: (_, amounts) => movedFrom = amounts,
               ),
@@ -1653,15 +1659,15 @@ void main() {
       expect(find.text('Where is this money?'), findsOneWidget);
       await tester.tap(find.byKey(const Key('savings-source-wallets')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Cash on Hand'));
+      await tester.tap(find.text('Cash in Bank'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('goal-funding-cash')), '250');
+      await tester.enterText(find.byKey(const Key('goal-funding-bdo')), '250');
       await tester.pump();
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pumpAndSettle();
 
-      expect(movedFrom, {'cash': 250});
+      expect(movedFrom, {'bdo': 250});
     });
 
     testWidgets(
@@ -3335,11 +3341,14 @@ void main() {
       expect(tester.widget<TextFormField>(rateField).controller!.text, '1.25');
 
       await tester.enterText(rateField, '101');
+      // How often it pays hides for a rate that can't be used.
+      await tester.pump();
       await tester.tap(find.text('Save Changes'));
       await tester.pumpAndSettle();
       expect(find.text('Enter a rate from 0 to 100%.'), findsOneWidget);
 
       await tester.enterText(rateField, '0');
+      await tester.pump();
       await tester.tap(find.text('Save Changes'));
       await tester.pumpAndSettle();
       expect(find.text('Enter a rate from 0 to 100%.'), findsNothing);
@@ -4986,33 +4995,6 @@ void main() {
       expect(legacy.involvesWallet('a'), isFalse);
     });
 
-    test('a wallet shows its own transactions, newest first', () {
-      final transactions = [
-        transaction(
-          type: TransactionType.expense,
-          walletId: 'a',
-          date: DateTime(2026, 1, 1),
-        ),
-        transaction(
-          type: TransactionType.expense,
-          walletId: 'b',
-          date: DateTime(2026, 1, 2),
-        ),
-        transaction(
-          type: TransactionType.transfer,
-          walletId: 'b',
-          toWalletId: 'a',
-          date: DateTime(2026, 1, 3),
-        ),
-      ];
-
-      final forA = transactionsForWallet(transactions, 'a');
-
-      expect(forA.length, 2, reason: 'its own expense plus the transfer in');
-      expect(forA.first.type, TransactionType.transfer);
-      expect(forA.last.date, DateTime(2026, 1, 1));
-    });
-
     test('records copied from the old collections are still readable', () {
       final fromExpenses = AppTransaction.fromMap('old1', {
         'type': 'expense',
@@ -5176,127 +5158,6 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('GCash'), findsOneWidget);
-    });
-  });
-
-  group('Wallet detail', () {
-    final cash = Wallet(
-      id: 'a',
-      name: 'Cash',
-      type: WalletType.cash,
-      balance: 1200,
-      startingBalance: 1000,
-      receivesIncome: true,
-      archived: false,
-      sortOrder: 0,
-    );
-    final gcash = Wallet(
-      id: 'b',
-      name: 'My GCash',
-      type: WalletType.gcash,
-      balance: 500,
-      startingBalance: 500,
-      receivesIncome: false,
-      archived: false,
-      sortOrder: 1,
-    );
-
-    AppTransaction transfer({DateTime? date}) {
-      return AppTransaction(
-        id: 't1',
-        type: TransactionType.transfer,
-        amount: 200,
-        label: 'Transfer',
-        date: date ?? DateTime.now(),
-        walletId: 'a',
-        toWalletId: 'b',
-      );
-    }
-
-    Future<void> pumpDetail(
-      WidgetTester tester, {
-      required Wallet wallet,
-      List<AppTransaction> transactions = const [],
-    }) async {
-      await tester.pumpWidget(
-        ChangeNotifierProvider(
-          create: (_) => AppSettingsProvider(),
-          child: MaterialApp(
-            theme: AppTheme.light,
-            home: WalletDetailScreen(
-              wallet: wallet,
-              wallets: Stream.value([cash, gcash]),
-              transactions: Stream.value(transactions),
-            ),
-          ),
-        ),
-      );
-      // Two frames: one for the wallet list, one for the transactions.
-      await tester.pump();
-      await tester.pump();
-    }
-
-    testWidgets('shows the balance, with no income wallet badge', (
-      tester,
-    ) async {
-      await pumpDetail(tester, wallet: cash);
-
-      expect(find.text('Cash'), findsWidgets);
-      expect(find.text('₱1,200'), findsOneWidget);
-      expect(find.text('Your income is paid into this wallet'), findsNothing);
-    });
-
-    testWidgets('says there is nothing in a wallet with no transactions', (
-      tester,
-    ) async {
-      await pumpDetail(tester, wallet: gcash);
-
-      expect(find.text('No transactions yet'), findsOneWidget);
-    });
-
-    testWidgets('a transfer reads as money out of the wallet it left', (
-      tester,
-    ) async {
-      await pumpDetail(tester, wallet: cash, transactions: [transfer()]);
-
-      expect(find.text('To My GCash'), findsOneWidget);
-      expect(find.text('-₱200'), findsOneWidget);
-      expect(find.text('Today'), findsOneWidget);
-    });
-
-    testWidgets('the same transfer reads as money into the wallet it reached', (
-      tester,
-    ) async {
-      await pumpDetail(tester, wallet: gcash, transactions: [transfer()]);
-
-      expect(find.text('From Cash'), findsOneWidget);
-      expect(find.text('+₱200'), findsOneWidget);
-    });
-
-    testWidgets('groups older transactions under their date', (tester) async {
-      await pumpDetail(
-        tester,
-        wallet: cash,
-        transactions: [
-          transfer(date: DateTime.now().subtract(const Duration(days: 1))),
-        ],
-      );
-
-      expect(find.text('Yesterday'), findsOneWidget);
-      expect(find.text('Today'), findsNothing);
-    });
-
-    testWidgets('long-pressing a transaction does not expose delete', (
-      tester,
-    ) async {
-      await pumpDetail(tester, wallet: cash, transactions: [transfer()]);
-
-      await tester.longPress(find.text('To My GCash'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Delete this transaction?'), findsNothing);
-      expect(find.text('Delete'), findsNothing);
-      expect(find.text('To My GCash'), findsOneWidget);
     });
   });
 
@@ -5618,6 +5479,7 @@ void main() {
                     required Map<String, double> to,
                     required double serviceCharge,
                     required double interestAmount,
+                    required Map<String, double> chargedTo,
                   }) {
                     savedInterest = interestAmount;
                     savedTransfers = to;
@@ -7636,9 +7498,7 @@ void main() {
   });
 
   group('Transfer service charge', () {
-    testWidgets('the charge comes out of the same wallet as the transfer', (
-      tester,
-    ) async {
+    testWidgets('the user picks which wallet pays the charge', (tester) async {
       tester.view.physicalSize = const Size(700, 1800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -7667,6 +7527,7 @@ void main() {
       );
       double? moved;
       double? fee;
+      Map<String, double>? payers;
       await tester.pumpWidget(
         ChangeNotifierProvider(
           create: (_) => AppSettingsProvider(),
@@ -7684,9 +7545,11 @@ void main() {
                       required Map<String, double> to,
                       required double serviceCharge,
                       required double interestAmount,
+                      required Map<String, double> chargedTo,
                     }) {
                       moved = to['bpi'];
                       fee = serviceCharge;
+                      payers = chargedTo;
                     },
               ),
             ),
@@ -7713,9 +7576,23 @@ void main() {
       final charge = find.byKey(const Key('service-charge-amount'));
       await tester.ensureVisible(charge);
       await tester.enterText(charge, '15');
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      // ₱1,000 plus the ₱15 fee is more than GCash holds.
+      // Nothing is taken for it on its own: the user picks the one wallet
+      // in this transfer that pays, by name.
+      final feeFrom = find.byKey(const ValueKey('transfer-fee-from'));
+      expect(tester.widget<WalletPicker>(feeFrom).wallets.map((w) => w.id), [
+        'gcash',
+        'bpi',
+      ]);
+      await tester.ensureVisible(find.text('Transfer').last);
+      await tester.tap(find.text('Transfer').last);
+      await tester.pump();
+      expect(moved, isNull, reason: 'no wallet picked for the charge');
+      tester.widget<WalletPicker>(feeFrom).onChanged('gcash');
+      await tester.pumpAndSettle();
+
+      // ₱1,000 plus the ₱15 fee, both from GCash, is more than it holds.
       await tester.ensureVisible(find.text('Transfer').last);
       await tester.tap(find.text('Transfer').last);
       await tester.pump();
@@ -7732,6 +7609,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(moved, 985);
       expect(fee, 15);
+      expect(payers, {'gcash': 15.0});
     });
 
     test('the charge is an expense under Service Charge', () {
@@ -9303,6 +9181,25 @@ void main() {
       expect(find.text('Emergency fund'), findsNothing);
       expect(find.text('What it is for'), findsNothing);
       expect(find.widgetWithText(ElevatedButton, 'Transfer'), findsOneWidget);
+      // Blue, and at the bottom just above the green Add Savings.
+      final transfer = find.byKey(const Key('savings-transfer'));
+      final add = find.byKey(const Key('add-savings-record'));
+      expect(
+        tester
+            .widget<ElevatedButton>(transfer)
+            .style
+            ?.backgroundColor
+            ?.resolve({}),
+        appPrimaryBlue,
+      );
+      expect(
+        tester.getBottomLeft(transfer).dy,
+        lessThan(tester.getTopLeft(add).dy),
+      );
+      expect(
+        tester.getTopLeft(transfer).dy,
+        greaterThan(tester.getBottomLeft(find.text('Total savings')).dy + 100),
+      );
 
       // The headline total is what remains available after ₱1,500 is
       // contributed to the goal. The record below still shows the wallet's
@@ -15856,70 +15753,6 @@ void main() {
       );
     });
 
-    testWidgets('the account card shows its interest and how often it pays', (
-      tester,
-    ) async {
-      InterestPayout? changed;
-      var opened = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light,
-          home: Scaffold(
-            body: InterestCard(
-              wallet: interestAccount(),
-              onPayoutChanged: (payout) => changed = payout,
-              onAdd: () => opened = true,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('3% a year · paid every month'), findsOneWidget);
-      // ₱250 each month, ₱50 of it withheld as tax.
-      expect(find.text('Interest each time'), findsOneWidget);
-      expect(find.text('₱250'), findsOneWidget);
-      expect(find.text('− ₱50'), findsOneWidget);
-      expect(find.text('₱200'), findsOneWidget);
-      expect(find.text('about ₱2,400'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('interest-payout-quarterly')));
-      await tester.pump();
-      expect(changed, InterestPayout.quarterly);
-
-      await tester.tap(find.byKey(const Key('add-interest')));
-      await tester.pump();
-      expect(opened, isTrue);
-    });
-
-    testWidgets('a savings deposit card has no payout schedule', (
-      tester,
-    ) async {
-      final savingsDeposit = Wallet(
-        id: 'savings',
-        name: 'Savings Deposit',
-        type: WalletType.other,
-        balance: 10000,
-        startingBalance: 10000,
-        receivesIncome: false,
-        archived: false,
-        sortOrder: 0,
-        annualInterestRatePercent: 3,
-        purpose: WalletPurpose.savings,
-        savingsKind: SavingsKind.savingsDeposit.name,
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light,
-          home: Scaffold(body: InterestCard(wallet: savingsDeposit)),
-        ),
-      );
-
-      expect(find.text('3% a year'), findsOneWidget);
-      expect(find.textContaining('paid'), findsNothing);
-      expect(find.byType(InterestPayoutPicker), findsNothing);
-      expect(find.byKey(const Key('add-interest')), findsOneWidget);
-    });
-
     testWidgets('adding savings interest does not suggest a payout amount', (
       tester,
     ) async {
@@ -16413,6 +16246,367 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets(
+      'a goal transfer moves only its money, the fee from free money',
+      (tester) async {
+        Wallet wallet(
+          String id,
+          String name,
+          WalletType type,
+          double balance,
+        ) => Wallet(
+          id: id,
+          name: name,
+          type: type,
+          balance: balance,
+          startingBalance: balance,
+          receivesIncome: true,
+          archived: false,
+          sortOrder: 0,
+        );
+        final wallets = [
+          wallet('cash', 'Cash', WalletType.cash, 10000),
+          wallet('maya', 'Maya', WalletType.gcash, 1000),
+          wallet('gotyme', 'GoTyme Bank', WalletType.bank, 600),
+        ];
+        const goal = Goal(
+          id: 'g1',
+          name: 'Laptop',
+          targetAmount: 25000,
+          savedAmount: 750,
+          priority: 0,
+          status: GoalStatus.active,
+          savedByWallet: {'maya': 250, 'gotyme': 500},
+        );
+        ({
+          String from,
+          Map<String, double> to,
+          double charge,
+          Map<String, double> payers,
+        })?
+        saved;
+
+        Future<void> pumpSheet(double amount) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              // A fresh app each time: saving pops the sheet's page.
+              key: UniqueKey(),
+              theme: AppTheme.light,
+              home: Scaffold(
+                body: TransferSheet(
+                  goal: goal,
+                  wallets: Stream.value(wallets),
+                  goals: Stream.value([goal]),
+                  initialTransactions: const [],
+                  initialFromWalletId: 'gotyme',
+                  initialToWalletId: 'maya',
+                  initialAmount: amount,
+                  onSave:
+                      ({
+                        required String fromWalletId,
+                        required Map<String, double> to,
+                        required double serviceCharge,
+                        required double interestAmount,
+                        required Map<String, double> chargedTo,
+                      }) => saved = (
+                        from: fromWalletId,
+                        to: to,
+                        charge: serviceCharge,
+                        payers: chargedTo,
+                      ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> tapTransfer() async {
+          await tester.ensureVisible(
+            find.widgetWithText(ElevatedButton, 'Transfer'),
+          );
+          await tester.tap(find.widgetWithText(ElevatedButton, 'Transfer'));
+          await tester.pumpAndSettle();
+        }
+
+        String error() =>
+            tester.widget<Text>(find.byKey(const Key('transfer-error'))).data!;
+
+        await pumpSheet(500);
+        expect(
+          find.text(
+            "Move Laptop's money to another wallet. It stays set aside for "
+            'Laptop.',
+          ),
+          findsOneWidget,
+        );
+        // From lists only the wallets holding Laptop's money, at its amounts.
+        final from = tester.widget<WalletPicker>(
+          find.byType(WalletPicker).first,
+        );
+        expect(from.wallets.map((w) => w.id), ['maya', 'gotyme']);
+        expect(from.displayBalances, {'maya': 250.0, 'gotyme': 500.0});
+        // It only goes to those same wallets, never to Cash.
+        final into = tester.widget<WalletSplitPicker>(
+          find.byType(WalletSplitPicker),
+        );
+        expect(into.wallets.map((w) => w.id), ['maya', 'gotyme']);
+        // Each shows Laptop's money in it, not what the wallet has free.
+        expect(find.textContaining(' · ₱250 for Laptop'), findsOneWidget);
+        expect(
+          tester
+              .widget<WalletPicker>(find.byType(WalletPicker).last)
+              .displayBalances?['maya'],
+          250,
+        );
+
+        // The fee: the user picks the one wallet in this transfer that pays.
+        await tester.enterText(
+          find.byKey(const Key('service-charge-amount')),
+          '150',
+        );
+        await tester.pumpAndSettle();
+        final feeFrom = find.byKey(const ValueKey('transfer-fee-from'));
+        final payers = tester.widget<WalletPicker>(feeFrom);
+        // GoTyme and Maya by name, never Cash, a group or Both. Each shows
+        // its spendable money, never Laptop's.
+        expect(payers.wallets.map((w) => w.id), ['gotyme', 'maya']);
+        expect(payers.displayBalances, {'gotyme': 100.0, 'maya': 750.0});
+        await tapTransfer();
+        expect(saved, isNull, reason: 'no wallet picked for the fee yet');
+
+        Future<void> payFrom(String id) async {
+          tester.widget<WalletPicker>(feeFrom).onChanged(id);
+          await tester.pumpAndSettle();
+        }
+
+        // GoTyme has ₱100 free: Laptop's ₱500 there never pays a fee.
+        await payFrom('gotyme');
+        await tapTransfer();
+        expect(
+          error(),
+          'GoTyme Bank only has ₱100 free to pay the ₱150 service charge.',
+        );
+        expect(saved, isNull);
+
+        await payFrom('maya');
+        await tapTransfer();
+        expect(saved?.from, 'gotyme');
+        expect(saved?.to, {'maya': 500.0});
+        expect(saved?.charge, 150);
+        expect(saved?.payers, {'maya': 150.0});
+
+        // No more than Laptop holds there.
+        saved = null;
+        await pumpSheet(600);
+        await tapTransfer();
+        expect(error(), 'Laptop only has ₱500 in GoTyme Bank.');
+        expect(saved, isNull);
+      },
+    );
+
+    testWidgets('switching From hands the To row to the wallet just left', (
+      tester,
+    ) async {
+      Wallet wallet(String id, String name, WalletType type) => Wallet(
+        id: id,
+        name: name,
+        type: type,
+        balance: 5000,
+        startingBalance: 5000,
+        receivesIncome: true,
+        archived: false,
+        sortOrder: 0,
+      );
+      final cash = wallet('cash', 'Cash', WalletType.cash);
+      final maya = wallet('maya', 'Maya', WalletType.gcash);
+      final gotyme = wallet('gotyme', 'GoTyme Bank', WalletType.bank);
+      ({String from, Map<String, double> to})? saved;
+
+      Future<void> pumpSheet(
+        List<Wallet> wallets,
+        Goal goal, {
+        required String from,
+        String? to,
+        double? amount,
+      }) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            theme: AppTheme.light,
+            home: Scaffold(
+              body: TransferSheet(
+                goal: goal,
+                wallets: Stream.value(wallets),
+                goals: Stream.value([goal]),
+                initialTransactions: const [],
+                initialFromWalletId: from,
+                initialToWalletId: to,
+                initialAmount: amount,
+                onSave:
+                    ({
+                      required String fromWalletId,
+                      required Map<String, double> to,
+                      required double serviceCharge,
+                      required double interestAmount,
+                      required Map<String, double> chargedTo,
+                    }) => saved = (from: fromWalletId, to: to),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> switchFrom(String id) async {
+        tester
+            .widget<WalletPicker>(find.byType(WalletPicker).first)
+            .onChanged(id);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tapTransfer() async {
+        await tester.ensureVisible(
+          find.widgetWithText(ElevatedButton, 'Transfer'),
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Transfer'));
+        await tester.pumpAndSettle();
+      }
+
+      // Two banks: the GoTyme row becomes Maya's, amount and all.
+      await pumpSheet(
+        [maya, gotyme],
+        const Goal(
+          id: 'g1',
+          name: 'Basketball',
+          targetAmount: 2500,
+          savedAmount: 2500,
+          priority: 0,
+          status: GoalStatus.completed,
+          savedByWallet: {'maya': 1500, 'gotyme': 1000},
+        ),
+        from: 'maya',
+        to: 'gotyme',
+        amount: 500,
+      );
+      await switchFrom('gotyme');
+      // From, and one row: no empty Account row left behind.
+      expect(find.byType(WalletPicker), findsNWidgets(2));
+      expect(
+        tester.widget<WalletPicker>(find.byType(WalletPicker).last).selectedId,
+        'maya',
+      );
+      await tapTransfer();
+      expect(saved?.from, 'gotyme');
+      expect(saved?.to, {'maya': 500.0});
+
+      const laptop = Goal(
+        id: 'g2',
+        name: 'Laptop',
+        targetAmount: 25000,
+        savedAmount: 2000,
+        priority: 0,
+        status: GoalStatus.active,
+        savedByWallet: {'cash': 1000, 'maya': 500, 'gotyme': 500},
+      );
+
+      // Out of Cash into Maya, then From is Maya: the amount goes to Cash.
+      saved = null;
+      await pumpSheet(
+        [cash, maya, gotyme],
+        laptop,
+        from: 'cash',
+        to: 'maya',
+        amount: 300,
+      );
+      await switchFrom('maya');
+      await tapTransfer();
+      expect(saved?.from, 'maya');
+      expect(saved?.to, {'cash': 300.0});
+
+      // Cash in Bank picked, nothing typed yet: switching keeps one row per
+      // bank, never an empty one.
+      await pumpSheet([cash, maya, gotyme], laptop, from: 'maya');
+      await tester.tap(find.text('Cash in Bank'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<WalletPicker>(find.byType(WalletPicker).last).selectedId,
+        'gotyme',
+      );
+      await switchFrom('gotyme');
+      expect(find.byType(WalletPicker), findsNWidgets(2));
+      expect(
+        tester.widget<WalletPicker>(find.byType(WalletPicker).last).selectedId,
+        'maya',
+      );
+    });
+
+    testWidgets('the goal screen opens Transfer for the goal\'s money', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(600, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const goal = Goal(
+        id: 'g1',
+        name: 'Laptop',
+        targetAmount: 25000,
+        savedAmount: 1500,
+        priority: 0,
+        status: GoalStatus.active,
+        savedByWallet: {'cash': 1000, 'maya': 500},
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider(
+          create: (_) => AppSettingsProvider(),
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: GoalDetailScreen(
+              goal: goal,
+              liveGoal: Stream.value(goal).asBroadcastStream(),
+              contributions: Stream.value(
+                const <GoalContribution>[],
+              ).asBroadcastStream(),
+              wallets: Stream.value([
+                for (final (id, name, type) in [
+                  ('cash', 'Cash', WalletType.cash),
+                  ('maya', 'Maya', WalletType.gcash),
+                ])
+                  Wallet(
+                    id: id,
+                    name: name,
+                    type: type,
+                    balance: 5000,
+                    startingBalance: 5000,
+                    receivesIncome: true,
+                    archived: false,
+                    sortOrder: 0,
+                  ),
+              ]).asBroadcastStream(),
+              today: DateTime(2026, 9, 28),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const Key('goal-transfer')));
+      await tester.tap(find.byKey(const Key('goal-transfer')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          "Move Laptop's money to another wallet. It stays set aside for "
+          'Laptop.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Laptop has ₱1,000 in Cash'), findsOneWidget);
     });
 
     testWidgets('the two goal buttons are bold words, not icons', (

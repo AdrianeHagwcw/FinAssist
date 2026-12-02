@@ -19,6 +19,7 @@ import '../../backend/services/goal_service.dart';
 import '../../backend/services/reminder_scheduler.dart';
 import '../../backend/services/reminder_service.dart';
 import '../../backend/services/saved_accounts.dart';
+import '../../backend/services/sync_status.dart';
 import '../../backend/services/wallet_service.dart';
 import '../../backend/utils/ph_time.dart';
 import '../widgets/interest_sheet.dart';
@@ -41,7 +42,6 @@ import 'set_aside_screen.dart';
 import 'voice_recognition_screen.dart';
 import 'history_screen.dart';
 import 'transactions_screen.dart';
-import 'wallet_detail_screen.dart';
 import 'wallets_screen.dart';
 
 /// The signed-in app: four bottom tabs (Home / Transactions / Goals / Wallet)
@@ -94,6 +94,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addObserver(this);
     _reminders.start();
+    SyncStatus.start(owner: this);
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen((
       results,
     ) {
@@ -122,6 +123,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     _profileSubscription?.cancel();
     _connectivitySubscription?.cancel();
     if (_live) {
+      SyncStatus.stop(owner: this);
       WidgetsBinding.instance.removeObserver(this);
       ReminderService.opened.removeListener(_openReminder);
       _reminders.stop();
@@ -205,7 +207,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       }
     } else if (payload.startsWith('savings:')) {
       // A time deposit or government savings coming due: on the day, the
-      // claim or renew questions straight away; before it, its own page.
+      // claim or renew questions straight away; before it, Savings.
       _selectTab(_homeIndex);
       final id = payload.substring(8);
       final wallets = await WalletService.loadWallets();
@@ -221,9 +223,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         if (answered == true && mounted) setState(() => _homeRefreshKey++);
       } else {
         navigator.push(
-          MaterialPageRoute(
-            builder: (context) => WalletDetailScreen(wallet: wallet),
-          ),
+          MaterialPageRoute(builder: (context) => const SetAsideScreen()),
         );
       }
     } else if (payload == 'installments') {

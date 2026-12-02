@@ -17,18 +17,28 @@ import 'main_shell.dart';
 /// Where the app should go after checking for a saved session.
 enum StartDestination { signedOut, verifyEmail, setup, home }
 
+/// How long the start waits for the server to refresh the saved session
+/// before going on with the copy saved on this phone.
+const sessionRefreshLimit = Duration(seconds: 5);
+
 /// Checks for a signed-in user and whether they finished financial setup.
+///
+/// Without a connection the session saved on this phone is used as it is,
+/// so the app still opens offline. It is refreshed again on the next start
+/// with a connection.
 Future<StartDestination> resolveStartDestination({FirebaseAuth? auth}) async {
   final session = auth ?? FirebaseAuth.instance;
   final user = await session.authStateChanges().first;
 
   if (user == null) return StartDestination.signedOut;
   try {
-    await user.reload();
-  } on FirebaseAuthException {
+    await user.reload().timeout(sessionRefreshLimit);
+  } on TimeoutException {
+    // A connection too slow to answer: the same as none.
+  } on FirebaseAuthException catch (error) {
     // Firebase can clear an invalid session while refreshing it.
     if (session.currentUser == null) return StartDestination.signedOut;
-    rethrow;
+    if (error.code != 'network-request-failed') rethrow;
   }
   final refreshedUser = session.currentUser;
   if (refreshedUser == null) return StartDestination.signedOut;

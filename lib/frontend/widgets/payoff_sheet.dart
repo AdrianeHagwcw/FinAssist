@@ -76,7 +76,8 @@ class _PayoffSheetState extends State<PayoffSheet>
   late final Stream<List<Wallet>> _wallets =
       widget.wallets ?? WalletService.watchWallets();
   late final DateTime _today = widget.today ?? DateTime.now();
-  late DateTime _date = DateTime(_today.year, _today.month, _today.day);
+  // Now, so the payment lists on top of the day's entries, not at midnight.
+  late DateTime _date = _today;
 
   /// Starts on what is left on the plan, the usual payoff; the user changes
   /// it to what the lender actually asked for.
@@ -152,7 +153,7 @@ class _PayoffSheetState extends State<PayoffSheet>
       firstDate: DateTime(_today.year - 5),
       lastDate: _today,
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked != null) setState(() => _date = keepTimeOfDay(picked, _date));
   }
 
   Future<void> _confirm(List<Wallet> wallets) async {

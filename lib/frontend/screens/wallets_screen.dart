@@ -17,7 +17,6 @@ import '../widgets/wallet_form_sheet.dart';
 import '../widgets/wallets_added_sheet.dart';
 import '../widgets/wallet_picker.dart';
 import 'income_waterfall_screen.dart';
-import 'wallet_detail_screen.dart';
 
 /// The Wallet tab: one card per wallet.
 class WalletsScreen extends StatefulWidget {
@@ -61,6 +60,9 @@ class _WalletsScreenState extends State<WalletsScreen> with WatchesGoals {
         startingBalance: draft.startingBalance,
         balanceRecorded: draft.balanceRecorded,
         annualInterestRatePercent: draft.annualInterestRatePercent,
+        interestPayout: draft.annualInterestRatePercent == null
+            ? null
+            : draft.interestPayout,
         // The very first wallet receives income until the user picks another.
         receivesIncome: currentWallets.isEmpty && addedIds.isEmpty,
         // After the first, the list is read again, so a second "Cash" is
@@ -77,15 +79,6 @@ class _WalletsScreenState extends State<WalletsScreen> with WatchesGoals {
       );
       if (!another) return;
     }
-  }
-
-  void _openWallet(Wallet wallet) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => WalletDetailScreen(wallet: wallet),
-      ),
-    );
   }
 
   @override
@@ -160,7 +153,6 @@ class _WalletsScreenState extends State<WalletsScreen> with WatchesGoals {
                 _WalletCard(
                   wallet: wallet,
                   forGoals: goalMoneyInWallet(heldGoals, wallet.id),
-                  onTap: () => _openWallet(wallet),
                   onTransfer: () =>
                       showTransferSheet(context, fromWalletId: wallet.id),
                   onAddIncome: () =>
@@ -184,7 +176,6 @@ class _WalletCard extends StatelessWidget {
   const _WalletCard({
     required this.wallet,
     this.forGoals = 0,
-    required this.onTap,
     required this.onTransfer,
     required this.onAddIncome,
     required this.onEdit,
@@ -196,7 +187,6 @@ class _WalletCard extends StatelessWidget {
   /// What goals hold in this wallet; the rest is what can be spent.
   final double forGoals;
 
-  final VoidCallback onTap;
   final VoidCallback onTransfer;
   final VoidCallback onAddIncome;
   final VoidCallback onEdit;
@@ -209,140 +199,134 @@ class _WalletCard extends StatelessWidget {
     return Material(
       color: colors.card,
       borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: colors.border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: colors.primaryTint,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Image.asset(wallet.iconAsset),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: colors.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: colors.primaryTint,
+                borderRadius: BorderRadius.circular(12),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      wallet.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      wallet.type.label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.appColors.textMuted,
-                      ),
-                    ),
-                    if (forGoals > 0.005)
-                      // Wraps on a narrow phone or with large text instead
-                      // of running off the card.
-                      Wrap(
-                        children: [
-                          MoneyText(
-                            forGoals,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.appColors.textMuted,
-                            ),
-                          ),
-                          Text(
-                            ' set aside for goals',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.appColors.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              child: Image.asset(wallet.iconAsset),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // What can be spent from it.
-                  MoneyText(
-                    wallet.balance < 0 || forGoals <= 0
-                        ? wallet.balance
-                        : (wallet.balance - forGoals)
-                              .clamp(0.0, double.infinity)
-                              .toDouble(),
+                  Text(
+                    wallet.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 17,
+                      fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: wallet.balance < 0
-                          ? Colors.red
-                          : colors.textPrimary,
+                      color: colors.textPrimary,
                     ),
                   ),
-                  PopupMenuButton<String>(
-                    tooltip: 'Wallet options',
-                    icon: const Icon(Icons.more_horiz, size: 20),
-                    padding: EdgeInsets.zero,
-                    onSelected: (value) {
-                      switch (value) {
-                        case 'income-in':
-                          onAddIncome();
-                        case 'transfer':
-                          onTransfer();
-                        case 'edit':
-                          onEdit();
-                        case 'archive':
-                          onRemove();
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      menuItem(
-                        value: 'income-in',
-                        label: 'Add income',
-                        icon: Icons.add_card,
-                        color: confirmColorOn(context),
-                      ),
-                      menuItem(
-                        value: 'transfer',
-                        label: 'Transfer money',
-                        icon: Icons.swap_horiz,
-                        color: appPrimaryBlue,
-                      ),
-                      menuItem(
-                        value: 'edit',
-                        label: 'Edit wallet',
-                        icon: Icons.edit_outlined,
-                        color: appPrimaryBlue,
-                      ),
-                      menuItem(
-                        value: 'archive',
-                        label: 'Remove wallet',
-                        icon: Icons.delete_outline,
-                        color: dangerColorOn(context),
-                      ),
-                    ],
+                  const SizedBox(height: 2),
+                  Text(
+                    wallet.type.label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.appColors.textMuted,
+                    ),
                   ),
+                  if (forGoals > 0.005)
+                    // Wraps on a narrow phone or with large text instead
+                    // of running off the card.
+                    Wrap(
+                      children: [
+                        MoneyText(
+                          forGoals,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: context.appColors.textMuted,
+                          ),
+                        ),
+                        Text(
+                          ' set aside for goals',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: context.appColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                // What can be spent from it.
+                MoneyText(
+                  wallet.balance < 0 || forGoals <= 0
+                      ? wallet.balance
+                      : (wallet.balance - forGoals)
+                            .clamp(0.0, double.infinity)
+                            .toDouble(),
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: wallet.balance < 0 ? Colors.red : colors.textPrimary,
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Wallet options',
+                  icon: const Icon(Icons.more_horiz, size: 20),
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'income-in':
+                        onAddIncome();
+                      case 'transfer':
+                        onTransfer();
+                      case 'edit':
+                        onEdit();
+                      case 'archive':
+                        onRemove();
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    menuItem(
+                      value: 'income-in',
+                      label: 'Add income',
+                      icon: Icons.add_card,
+                      color: confirmColorOn(context),
+                    ),
+                    menuItem(
+                      value: 'transfer',
+                      label: 'Transfer money',
+                      icon: Icons.swap_horiz,
+                      color: appPrimaryBlue,
+                    ),
+                    menuItem(
+                      value: 'edit',
+                      label: 'Edit wallet',
+                      icon: Icons.edit_outlined,
+                      color: appPrimaryBlue,
+                    ),
+                    menuItem(
+                      value: 'archive',
+                      label: 'Remove wallet',
+                      icon: Icons.delete_outline,
+                      color: dangerColorOn(context),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

@@ -7,6 +7,7 @@ import '../../backend/models/debt.dart';
 import '../../backend/models/wallet.dart';
 import '../../backend/services/bill_service.dart';
 import '../../backend/services/debt_service.dart';
+import '../../backend/services/firestore_write.dart';
 import '../../backend/services/wallet_service.dart';
 import '../theme/app_buttons.dart';
 import '../theme/app_colors.dart';
@@ -658,21 +659,34 @@ Future<void> _setInterestSchedule(
   );
   if (firstChargeDate == null || !context.mounted) return;
 
-  final saved = await DebtService.setInterestSchedule(
-    debt: debt,
-    firstChargeDate: firstChargeDate,
-  );
+  var saved = false;
+  var offline = false;
+  try {
+    saved = await DebtService.setInterestSchedule(
+      debt: debt,
+      firstChargeDate: firstChargeDate,
+    );
+  } catch (error) {
+    offline = isOfflineFirestoreError(error);
+  }
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(
-        saved
+        offline
+            ? _needsConnection
+            : saved
             ? 'Next interest charge date saved.'
             : 'The interest schedule could not be updated.',
       ),
     ),
   );
 }
+
+/// Said when a change that must be checked against the saved copy online at
+/// once is tried offline. Nothing was changed.
+const _needsConnection =
+    "This needs an internet connection. Try again when you're online.";
 
 /// Records a due charge if automatic reconciliation has not already done so.
 Future<void> _recordFixedInterestCharge(
@@ -710,19 +724,27 @@ Future<void> _recordFixedInterestCharge(
   );
   if (confirmed != true || !context.mounted) return;
 
-  final result = await DebtService.recordFixedInterestCharge(
-    debt: debt,
-    date: date,
-  );
+  var result = FixedInterestChargeResult.unavailable;
+  var offline = false;
+  try {
+    result = await DebtService.recordFixedInterestCharge(
+      debt: debt,
+      date: date,
+    );
+  } catch (error) {
+    offline = isOfflineFirestoreError(error);
+  }
   if (!context.mounted) return;
-  final message = switch (result) {
-    FixedInterestChargeResult.recorded =>
-      '${formatPeso(amount)} interest recorded. No money moved.',
-    FixedInterestChargeResult.alreadyRecorded =>
-      'Interest for this period was already recorded.',
-    FixedInterestChargeResult.unavailable =>
-      'This interest charge could not be recorded.',
-  };
+  final message = offline
+      ? _needsConnection
+      : switch (result) {
+          FixedInterestChargeResult.recorded =>
+            '${formatPeso(amount)} interest recorded. No money moved.',
+          FixedInterestChargeResult.alreadyRecorded =>
+            'Interest for this period was already recorded.',
+          FixedInterestChargeResult.unavailable =>
+            'This interest charge could not be recorded.',
+        };
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 

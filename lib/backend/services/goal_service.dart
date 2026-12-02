@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/goal.dart';
+import '../models/wallet.dart';
 import 'firestore_write.dart';
 import 'wallet_service.dart';
 
@@ -430,6 +431,49 @@ class GoalService {
       running = running.withContribution(entry.key, -entry.value);
     }
     commitFirestoreWrite(batch.commit(), 'take money out of goal');
+  }
+
+  /// Moves [goal]'s money in wallet [from] into the wallets in [to], in one
+  /// write: the real transfer, and the goal's money following it, so the
+  /// goal keeps the same total. The service charge is paid by the wallets in
+  /// [serviceCharges], from their spendable money, and leaves the goal's
+  /// money alone.
+  static void transferGoalMoney(
+    Goal goal, {
+    required String from,
+    required Map<String, double> to,
+    Map<String, double> serviceCharges = const {},
+    List<Wallet> wallets = const [],
+  }) {
+    // Refused before anything is written.
+    WalletService.checkTransfer(fromWalletId: from, to: to, wallets: wallets);
+    final batch = _firestore.batch();
+    WalletService.addTransfersToBatch(
+      batch,
+      fromWalletId: from,
+      to: to,
+      note: '${goal.name} goal money',
+      goalId: goal.id,
+      chargedTo: serviceCharges,
+      wallets: wallets,
+    );
+    var running = goal;
+    for (final entry in to.entries) {
+      if (entry.value <= 0) continue;
+      moveMoneyInBatch(
+        batch,
+        running,
+        from: from,
+        to: entry.key,
+        amount: entry.value,
+      );
+      // A goal saved before the per-wallet amounts has them after the first
+      // move, so the next one adds to them instead of starting over.
+      running = running
+          .withContribution(from, -entry.value)
+          .withContribution(entry.key, entry.value);
+    }
+    commitFirestoreWrite(batch.commit(), 'transfer goal money');
   }
 
   /// The batch counterpart of [contributeFromWallets], for income being

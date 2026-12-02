@@ -23,6 +23,26 @@ void main() {
   group('calculateFinancialInsights', () {
     final now = DateTime(2026, 10, 14, 12);
 
+    test('counts the whole month, as Reports does, a bill paid ahead too', () {
+      final insights = calculateFinancialInsights([
+        transaction('pay', TransactionType.income, 5000, DateTime(2026, 10, 1)),
+        transaction('fee', TransactionType.expense, 75, DateTime(2026, 10, 3)),
+        // Paid today, ahead of the Oct 21 it is dated.
+        transaction(
+          'ahead',
+          TransactionType.expense,
+          1500,
+          DateTime(2026, 10, 21),
+          category: 'Bills',
+        ),
+        transaction('nov', TransactionType.expense, 900, DateTime(2026, 11, 2)),
+      ], now: now);
+
+      expect(insights.expenses, 1575);
+      expect(insights.expenseCategories.first.category, 'Bills');
+      expect(insights.netCashFlow, 3425);
+    });
+
     test('compares matching recent periods and groups eligible expenses', () {
       final comparison = compareSpendingPeriods(
         [

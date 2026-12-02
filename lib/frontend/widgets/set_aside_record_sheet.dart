@@ -470,9 +470,18 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
                 const SizedBox(height: 12),
                 WalletSplitPicker(
                   key: const ValueKey('savings-from-wallets'),
-                  wallets: _kind == SavingsKind.timeDeposit
-                      ? widget.wallets.where(canFundTimeDeposit).toList()
-                      : widget.wallets,
+                  // Savings, demand and time deposits are opened from a bank
+                  // or e-wallet, so only Cash in Bank can give, never Cash on
+                  // Hand or Both.
+                  wallets: [
+                    for (final wallet in widget.wallets)
+                      if (!wallet.isSetAside &&
+                          wallet.isCashInBank &&
+                          (_kind != SavingsKind.timeDeposit ||
+                              canFundTimeDeposit(wallet)))
+                        wallet,
+                  ],
+                  allowBoth: false,
                   goals: heldGoals,
                   purpose: SplitPurpose.giving,
                   onChanged: (amounts) => setState(() => _from = amounts),

@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as speech;
 
+import 'connection_status.dart';
+
 /// Why voice entry could not listen.
 enum SpeechProblem {
   /// The microphone is not allowed for FinAssist.
@@ -13,7 +15,9 @@ enum SpeechProblem {
   /// or has nothing for its language.
   unavailable,
 
-  /// Speech recognition needs a connection on this phone, and there isn't one.
+  /// Speech recognition needed the internet and couldn't reach it: there is
+  /// no connection, and the phone hasn't downloaded this language for
+  /// offline use.
   offline,
 
   /// Anything else. Trying again usually works.
@@ -24,9 +28,14 @@ enum SpeechProblem {
 ///
 /// Kept apart from the voice screen so tests can stand in for the microphone.
 class SpeechInput {
-  SpeechInput({speech.SpeechToText? engine}) : _given = engine;
+  SpeechInput({speech.SpeechToText? engine, Future<bool> Function()? isOnline})
+    : _given = engine,
+      _isOnline = isOnline ?? deviceIsOnline;
 
   final speech.SpeechToText? _given;
+
+  /// Whether the phone has a connection. Tests give their own answer.
+  final Future<bool> Function() _isOnline;
 
   // The plugin is one shared object for the whole app, unless a test gives
   // its own.
@@ -85,6 +94,11 @@ class SpeechInput {
           : SpeechProblem.noPermission;
     }
 
+    // Offline, the phone is asked to turn speech into text by itself, never
+    // through the internet. That works only for a language it has
+    // downloaded for offline use.
+    final offline = !await _isOnline();
+
     // An earlier listen that is still shutting down would send its last
     // messages into this one, so it is ended first, with no one listening.
     engine
@@ -132,7 +146,11 @@ class SpeechInput {
     };
     engine.errorListener = (error) {
       if (!current()) return;
-      problem = problemFor(error.errorMsg);
+      final found = problemFor(error.errorMsg);
+      // Offline, a language the phone can't handle is one not downloaded.
+      problem = offline && found == SpeechProblem.unavailable
+          ? SpeechProblem.offline
+          : found;
       if (stopped) {
         // Android can say it has stopped before it says why.
         if (problem != null) onStopped(problem);
@@ -161,6 +179,7 @@ class SpeechInput {
         },
         listenOptions: speech.SpeechListenOptions(
           localeId: localeId,
+          onDevice: offline,
           partialResults: true,
           cancelOnError: true,
           pauseFor: stopOnSilence

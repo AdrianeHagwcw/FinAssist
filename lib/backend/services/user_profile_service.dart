@@ -306,8 +306,10 @@ class UserProfileService {
         'balanceRecorded': wallet.balanceRecorded,
         'startingBalance': wallet.startingBalance,
         'receivesIncome': wallet.receivesIncome,
-        if (wallet.annualInterestRatePercent != null)
+        if (wallet.annualInterestRatePercent != null) ...{
           'annualInterestRatePercent': wallet.annualInterestRatePercent,
+          'interestPayoutMonths': wallet.interestPayout.months,
+        },
         'archived': false,
         'sortOrder': index,
         'purpose': wallet.purpose.name,

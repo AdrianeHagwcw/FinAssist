@@ -313,6 +313,64 @@ void main() {
     );
   });
 
+  test('spare cash on hand could earn in a bank the user has', () {
+    final goTyme = Wallet(
+      id: 'gotyme',
+      name: 'GoTyme Bank',
+      type: WalletType.bank,
+      balance: 11515.96,
+      startingBalance: 11515.96,
+      receivesIncome: false,
+      archived: false,
+      sortOrder: 1,
+      annualInterestRatePercent: 3,
+    );
+    // ₱300 over the 10 days since the first expense: ₱30 a day, ₱900 a month.
+    final spending = [spend('Food', 300, DateTime(2026, 9, 8))];
+
+    expect(
+      tipsFor(transactions: spending, wallets: [wallet(24525), goTyme]).first,
+      'Cash on Hand holds ₱24,525, more than the ₱900 a month of spending and '
+      'bills needs. Putting ₱23,000 in GoTyme Bank (3% a year) earns about '
+      '₱552 a year after tax, and it is safer than cash.',
+    );
+    // No account the user has pays interest: nothing to suggest.
+    expect(
+      tipsFor(transactions: spending, wallets: [wallet(24525)]).join(' '),
+      isNot(contains('Cash on Hand holds')),
+    );
+  });
+
+  test('service charges paid this month', () {
+    AppTransaction fee(double amount, int day) =>
+        spend('Service Charge', amount, DateTime(2026, 9, day));
+
+    expect(
+      tipsFor(transactions: [fee(45, 3), fee(30, 15)]).first,
+      '₱75 went to service charges this month, over 2 transfers or payments. '
+      'Each one can have its own fee, so making fewer, bigger transfers means '
+      'paying fewer fees.',
+    );
+    // One small fee is not worth a tip.
+    expect(
+      tipsFor(transactions: [fee(15, 3)]).join(' '),
+      isNot(contains('service charges')),
+    );
+  });
+
+  test('saving first fills a free spot under the tips that apply', () {
+    final tips = tipsFor(
+      transactions: [
+        spend('Service Charge', 45, DateTime(2026, 9, 3)),
+        spend('Service Charge', 30, DateTime(2026, 9, 15)),
+      ],
+      limit: 3,
+    );
+    expect(tips, hasLength(2));
+    expect(tips.first, startsWith('₱75 went to service charges'));
+    expect(tips.last, startsWith('Set aside savings when income arrives'));
+  });
+
   test('at most two, most useful first, and always one', () {
     final tips = tipsFor(
       transactions: [

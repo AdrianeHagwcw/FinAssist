@@ -242,6 +242,7 @@ class WalletDraft {
     this.receivesIncome = false,
     this.balanceRecorded = true,
     this.annualInterestRatePercent,
+    this.interestPayout = InterestPayout.monthly,
     this.purpose = WalletPurpose.spending,
     this.savingsKind,
   });
@@ -257,6 +258,9 @@ class WalletDraft {
   final bool receivesIncome;
   final bool balanceRecorded;
   final double? annualInterestRatePercent;
+
+  /// How often the account pays its interest, which sets its reminders.
+  final InterestPayout interestPayout;
   final WalletPurpose purpose;
   final String? savingsKind;
 
@@ -286,6 +290,7 @@ class WalletDraft {
       annualInterestRatePercent: clearAnnualInterestRate
           ? null
           : annualInterestRatePercent ?? this.annualInterestRatePercent,
+      interestPayout: interestPayout,
       purpose: purpose,
       savingsKind: savingsKind,
     );

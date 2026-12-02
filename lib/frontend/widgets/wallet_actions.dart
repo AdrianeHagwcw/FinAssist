@@ -34,6 +34,10 @@ Future<void> editWallet(BuildContext context, Wallet wallet) async {
     updateAnnualInterestRate: true,
     annualInterestRatePercent: draft.annualInterestRatePercent,
   );
+  if (draft.annualInterestRatePercent != null &&
+      draft.interestPayout != wallet.interestPayout) {
+    WalletService.setInterestPayout(wallet, draft.interestPayout);
+  }
 }
 
 /// Asks before hiding a wallet, then archives it. Returns whether it was

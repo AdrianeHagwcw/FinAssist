@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/models/goal.dart';
+import '../../backend/models/transfer_direction.dart';
 import '../../backend/models/wallet.dart';
 import '../../backend/services/goal_service.dart';
 import '../../backend/services/wallet_service.dart';
@@ -14,6 +15,7 @@ import '../widgets/goal_progress.dart';
 import '../widgets/goal_sheets.dart';
 import '../widgets/money_text.dart';
 import '../widgets/dialog_kit.dart';
+import '../widgets/transfer_sheet.dart';
 
 /// One goal: how far along it is, when it will be reached at this pace, and
 /// every amount set aside for it.
@@ -111,6 +113,22 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
     );
 
     if (confirmed == true) GoalService.markUsed(goal);
+  }
+
+  /// Moves the goal's money between wallets. It stays set aside for it.
+  void _transfer(Goal goal) {
+    final open = _walletList.where((wallet) => !wallet.archived).toList();
+    showTransferSheet(
+      context,
+      goal: goal,
+      wallets: widget.wallets == null
+          ? WalletService.watchWallets()
+          : Stream.value(open),
+      initialWallets: open,
+      // A goal's money never comes out of a savings record here, so no
+      // interest needs working out.
+      initialTransactions: const [],
+    );
   }
 
   @override
@@ -236,6 +254,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                         child: _GoalFundingCard(
                           goal: goal,
                           wallets: walletSnapshot.data ?? const [],
+                          onTransfer: () => _transfer(goal),
                         ),
                       );
                     },
@@ -268,10 +287,15 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
 }
 
 class _GoalFundingCard extends StatelessWidget {
-  const _GoalFundingCard({required this.goal, required this.wallets});
+  const _GoalFundingCard({
+    required this.goal,
+    required this.wallets,
+    required this.onTransfer,
+  });
 
   final Goal goal;
   final List<Wallet> wallets;
+  final VoidCallback onTransfer;
 
   @override
   Widget build(BuildContext context) {
@@ -368,6 +392,29 @@ class _GoalFundingCard extends StatelessWidget {
                 style: note,
               ),
             ),
+          // The money moves between the everyday wallets already holding it,
+          // so it takes two of them.
+          if (sources
+                  .where(
+                    (source) =>
+                        !source.$1.isSetAside && canBeTransferSource(source.$1),
+                  )
+                  .length >
+              1) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                key: const Key('goal-transfer'),
+                onPressed: onTransfer,
+                style: openButtonStyle(height: 46),
+                child: const Text(
+                  'Transfer',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
           Divider(height: 20, color: colors.border),
           Text(
             'The money stays in these wallets. It is only marked for this '
@@ -625,9 +672,9 @@ class _CompletedCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(
+                child: ElevatedButton(
                   onPressed: onNewGoal,
-                  style: openOutlineStyle(context),
+                  style: openButtonStyle(height: 46),
                   child: const Text('Start a new goal'),
                 ),
               ),

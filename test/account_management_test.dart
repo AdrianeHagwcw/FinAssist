@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -61,6 +63,24 @@ void main() {
     expect(
       AccountDeletion.authProblem('internal-error'),
       AccountProblem.failed,
+    );
+  });
+
+  test('deleting an account reaches every kind of record the app keeps', () {
+    final kept = {
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart'))
+          for (final match in RegExp(
+            r"collection\('(\w+)'\)",
+          ).allMatches(file.readAsStringSync()))
+            match.group(1)!,
+    };
+    // The account itself, and records kept under a goal or a debt, which
+    // are reached through their goal or debt.
+    const reachedApart = {'users', 'goals', 'contributions', 'interestCharges'};
+    expect(
+      AccountDeletion.collections,
+      containsAll(kept.difference(reachedApart)),
     );
   });
 

@@ -120,7 +120,7 @@ void main() {
         body: PayoffSheet(
           debt: loan(),
           progress: DebtProgress.of(loan(), const []),
-          today: DateTime(2026, 10, 28),
+          today: DateTime(2026, 10, 28, 9, 30),
           wallets: Stream.value(const [cash]),
           goals: Stream.value(const []),
           onPayOff: (parts, date) {
@@ -157,7 +157,8 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Pay it off early'));
     await tester.pumpAndSettle();
     expect(paid, [13500]);
-    expect(on, DateTime(2026, 10, 28));
+    // The time it was paid, so it lists on top of the day's entries.
+    expect(on, DateTime(2026, 10, 28, 9, 30));
   });
 
   testWidgets('a discount says so', (tester) async {

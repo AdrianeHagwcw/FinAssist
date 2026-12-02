@@ -266,6 +266,61 @@ const int maxPlannedReminders = 60;
 /// where they fall due counts them apart by the form each came from:
 /// "1 bill & 1 installment due today", instead of calling every one of
 /// them a bill.
+/// What should reach [wallet] each time it pays interest, after the 20% tax
+/// the bank withholds. Null when it pays none worth adding, or when it is a
+/// Savings Deposit, whose interest is worked out on Transfer instead.
+double? expectedInterest(Wallet wallet) {
+  if (wallet.isSetAside && wallet.savingsType == SavingsKind.savingsDeposit) {
+    return null;
+  }
+  final gross = wallet.interestPerPayout;
+  if (gross == null) return null;
+  final expected = afterTax(gross);
+  return isRecordableAmount(expected) ? expected : null;
+}
+
+/// Whether interest was added to [wallet] from the week before [paidOn], the
+/// 1st a reminder comes on, so there is nothing to ask about.
+bool interestAddedFor(
+  Wallet wallet,
+  List<AppTransaction> transactions,
+  DateTime paidOn,
+) {
+  final weekBefore = paidOn.subtract(const Duration(days: 7));
+  return transactions.any(
+    (t) =>
+        t.type == TransactionType.income &&
+        t.walletId == wallet.id &&
+        t.label == interestIncomeLabel &&
+        !t.date.isBefore(weekBefore),
+  );
+}
+
+/// How many days from the 1st Home keeps asking about interest not added.
+const interestNoticeDays = 7;
+
+/// Accounts that likely paid interest this month that isn't added yet, each
+/// with what should have come in: Home's notice, for a reminder that was
+/// missed. Only in the first [interestNoticeDays] days of a month an account
+/// pays in, and never for an account added after that month's 1st.
+List<({Wallet wallet, double expected})> interestDue(
+  Iterable<Wallet> wallets,
+  List<AppTransaction> transactions,
+  DateTime today,
+) {
+  if (today.day > interestNoticeDays) return const [];
+  final paidOn = DateTime(today.year, today.month, 1);
+  return [
+    for (final wallet in wallets)
+      if (!wallet.archived &&
+          wallet.interestPayout.remindsOn(paidOn) &&
+          (wallet.createdAt?.isBefore(paidOn) ?? false) &&
+          !interestAddedFor(wallet, transactions, paidOn))
+        if (expectedInterest(wallet) case final expected?)
+          (wallet: wallet, expected: expected),
+  ];
+}
+
 List<PlannedReminder> planReminders({
   required ReminderSettings settings,
   required List<BillInstance> bills,
@@ -663,19 +718,8 @@ List<PlannedReminder> planReminders({
   // week before means there is nothing to ask.
   if (settings.isOn(ReminderKind.interest)) {
     for (final wallet in wallets) {
-      // Savings Deposits use their saved rate, start date and transaction
-      // history for transfer estimates, so recurring payout prompts are not
-      // useful there. Bank and e-wallet payout reminders remain enabled.
-      if (wallet.isSetAside &&
-          wallet.savingsType == SavingsKind.savingsDeposit) {
-        continue;
-      }
-
-      // What reaches the account, after the 20% tax the bank withholds.
-      final gross = wallet.interestPerPayout;
-      if (gross == null) continue;
-      final expected = afterTax(gross);
-      if (!isRecordableAmount(expected)) continue;
+      final expected = expectedInterest(wallet);
+      if (expected == null) continue;
 
       final payout = wallet.interestPayout;
       // The next two months' reminders, or for a longer schedule at least
@@ -688,15 +732,7 @@ List<PlannedReminder> planReminders({
         }
         if (ahead > 2 && planned > 0) break;
         planned++;
-        final weekBefore = day.subtract(const Duration(days: 7));
-        final added = transactions.any(
-          (t) =>
-              t.type == TransactionType.income &&
-              t.walletId == wallet.id &&
-              t.label == interestIncomeLabel &&
-              !t.date.isBefore(weekBefore),
-        );
-        if (added) continue;
+        if (interestAddedFor(wallet, transactions, day)) continue;
 
         add(
           PlannedReminder(

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../models/app_transaction.dart';
 import '../models/transfer_direction.dart';
 import '../models/wallet.dart';
+import 'categories.dart';
 
 /// Builds the spreadsheet the user exports from Settings > Export
 /// transactions.
@@ -163,6 +164,13 @@ String _tag(AppTransaction entry, CsvLookups lookups) {
     return 'Bill payment';
   }
   if (entry.isDebtMovement) return 'Debt';
+  // There is no note column, so what the app shows under these rows goes
+  // here: whose goal money moved, and what a service charge was for.
+  if (entry.type == TransactionType.transfer && entry.goalId != null) {
+    return entry.note ?? 'Goal money';
+  }
+  final note = entry.note ?? '';
+  if (entry.label == serviceChargeCategory && note.isNotEmpty) return note;
   return 'Regular';
 }
 

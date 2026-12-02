@@ -93,6 +93,7 @@ class AndroidSpeech {
       if (call.method == 'initialize' && initializeError != null) {
         throw PlatformException(code: initializeError);
       }
+      if (call.method == 'listen') listenArguments = call.arguments as Map;
       return switch (call.method) {
         'initialize' || 'has_permission' || 'listen' => true,
         _ => null,
@@ -102,6 +103,9 @@ class AndroidSpeech {
 
   static const channel = MethodChannel('plugin.csdcorp.com/speech_to_text');
   final WidgetTester tester;
+
+  /// What the app asked for when it last started listening.
+  Map<dynamic, dynamic> listenArguments = const {};
 
   TestDefaultBinaryMessenger get _messenger =>
       tester.binding.defaultBinaryMessenger;
@@ -1288,6 +1292,41 @@ void main() {
       expect(find.text('No connection'), findsOneWidget);
     });
 
+    testWidgets('offline without the language, it offers typing instead', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        VoiceRecognitionScreen(
+          autoStart: true,
+          input: FakeSpeech(startProblem: SpeechProblem.offline),
+          wallets: Stream.value(const []),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('No connection'), findsOneWidget);
+      expect(find.textContaining('downloaded for offline use'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('voice-type-instead')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddExpenseScreen), findsOneWidget);
+      expect(fieldText(tester, '0.00'), '', reason: 'nothing is filled in');
+    });
+
+    testWidgets('other problems have no typing button', (tester) async {
+      await pumpScreen(
+        tester,
+        VoiceRecognitionScreen(
+          autoStart: true,
+          input: FakeSpeech(startProblem: SpeechProblem.unavailable),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text("Voice entry isn't available"), findsOneWidget);
+      expect(find.byKey(const Key('voice-type-instead')), findsNothing);
+    });
+
     testWidgets('a blocked microphone says how to fix it', (tester) async {
       await pumpScreen(
         tester,
@@ -1532,7 +1571,10 @@ void main() {
       Future<void> begin(WidgetTester tester) async {
         android = AndroidSpeech(tester);
         addTearDown(android.dispose);
-        input = SpeechInput(engine: speech.SpeechToText.withMethodChannel());
+        input = SpeechInput(
+          engine: speech.SpeechToText.withMethodChannel(),
+          isOnline: () async => true,
+        );
         await listen();
       }
 
@@ -1575,6 +1617,37 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
 
         expect(ends, [null]);
+        await finish(tester);
+      });
+
+      testWidgets('offline, it listens on the phone only', (tester) async {
+        android = AndroidSpeech(tester);
+        addTearDown(android.dispose);
+        input = SpeechInput(
+          engine: speech.SpeechToText.withMethodChannel(),
+          isOnline: () async => false,
+        );
+        await listen();
+        expect(android.listenArguments['onDevice'], isTrue);
+
+        // The language isn't downloaded for offline use.
+        await android.error('error_language_unavailable');
+        expect(ends, [SpeechProblem.offline]);
+        await finish(tester);
+      });
+
+      testWidgets('online, the phone may use the internet', (tester) async {
+        android = AndroidSpeech(tester);
+        addTearDown(android.dispose);
+        input = SpeechInput(
+          engine: speech.SpeechToText.withMethodChannel(),
+          isOnline: () async => true,
+        );
+        await listen();
+        expect(android.listenArguments['onDevice'], isFalse);
+
+        await android.error('error_language_unavailable');
+        expect(ends, [SpeechProblem.unavailable]);
         await finish(tester);
       });
 
@@ -1651,7 +1724,10 @@ void main() {
           initializeError: 'recognizerNotAvailable',
         );
         addTearDown(android.dispose);
-        input = SpeechInput(engine: speech.SpeechToText.withMethodChannel());
+        input = SpeechInput(
+          engine: speech.SpeechToText.withMethodChannel(),
+          isOnline: () async => true,
+        );
 
         final problem = await input.start(onWords: (_) {}, onStopped: (_) {});
         expect(problem, SpeechProblem.unavailable);
@@ -1677,7 +1753,10 @@ void main() {
       testWidgets('any other refusal to start is a failure', (tester) async {
         android = AndroidSpeech(tester, initializeError: 'multipleRequests');
         addTearDown(android.dispose);
-        input = SpeechInput(engine: speech.SpeechToText.withMethodChannel());
+        input = SpeechInput(
+          engine: speech.SpeechToText.withMethodChannel(),
+          isOnline: () async => true,
+        );
 
         final problem = await input.start(onWords: (_) {}, onStopped: (_) {});
         expect(problem, SpeechProblem.failed);

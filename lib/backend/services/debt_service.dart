@@ -727,7 +727,9 @@ class DebtService {
       for (final charge in charges.docs.skip(start).take(400)) {
         batch.delete(charge.reference);
       }
-      await batch.commit();
+      // Not waited for: offline it would never finish, and the debt itself
+      // would never be deleted.
+      commitFirestoreWrite(batch.commit(), 'delete interest charges');
     }
     final batch = _firestore.batch()..delete(reference);
     commitFirestoreWrite(batch.commit(), 'delete debt');

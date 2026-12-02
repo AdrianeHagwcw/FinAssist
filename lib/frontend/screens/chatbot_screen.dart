@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -21,6 +20,7 @@ import '../../backend/models/price_references.dart';
 import '../../backend/models/wallet.dart';
 import 'add_expense_screen.dart';
 import 'income_waterfall_screen.dart';
+import '../../backend/services/connection_status.dart';
 import '../../backend/services/finance_snapshot_service.dart';
 import '../../backend/services/financial_ai_service.dart';
 import '../../backend/services/financial_chart_service.dart';
@@ -37,16 +37,7 @@ import '../widgets/transfer_sheet.dart';
 import '../widgets/financial_chart_card.dart';
 import '../widgets/wallet_split_picker.dart';
 import '../../backend/utils/money_format.dart';
-
-/// Reports whether the phone has a network connection, now and on change.
-Stream<bool> _deviceOnlineStatus() async* {
-  final connectivity = Connectivity();
-  bool isOnline(List<ConnectivityResult> results) =>
-      results.any((result) => result != ConnectivityResult.none);
-
-  yield isOnline(await connectivity.checkConnectivity());
-  yield* connectivity.onConnectivityChanged.map(isOnline);
-}
+import '../../backend/utils/ph_time.dart';
 
 String _localizedActionMessage(
   ChatLanguage language,
@@ -231,12 +222,11 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   @override
   void initState() {
     super.initState();
-    _onlineSubscription = (widget.onlineStatus ?? _deviceOnlineStatus()).listen(
-      (isOnline) {
-        if (mounted) setState(() => _isOnline = isOnline);
-      },
-      onError: (Object _) {},
-    );
+    _onlineSubscription = (widget.onlineStatus ?? deviceOnlineStatus()).listen((
+      isOnline,
+    ) {
+      if (mounted) setState(() => _isOnline = isOnline);
+    }, onError: (Object _) {});
     _recordsSubscription = (widget.records ?? watchFinanceSnapshot()).listen(
       (records) {
         if (mounted) setState(() => _records = records);
@@ -318,7 +308,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         if (!mounted || epoch != _conversationEpoch) return;
         _prices = prices;
       }
-      final records = _records?.at(DateTime.now());
+      final records = _records?.at(philippineNow());
       final knownCategories = records == null
           ? const <String>[]
           : records.transactions
@@ -589,7 +579,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             answer = geminiAnswer;
           }
           if (contextKey != null &&
-              contextKey != financialContextKey(_records?.at(DateTime.now()))) {
+              contextKey !=
+                  financialContextKey(_records?.at(philippineNow()))) {
             usedAi = false;
             answer = failureText(
               'Your records changed while I was answering. Please ask again '

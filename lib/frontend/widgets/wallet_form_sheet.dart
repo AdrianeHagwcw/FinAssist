@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../../backend/utils/money_format.dart';
 import '../../backend/utils/text_limits.dart';
 import 'check_after_save.dart';
+import 'savings_form_parts.dart';
 
 const _philippineBanks = [
   'Asia United Bank (AUB)',
@@ -178,6 +179,10 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
           widget.initialDraft?.annualInterestRatePercent,
     ),
   );
+  late InterestPayout _payout =
+      widget.existing?.interestPayout ??
+      widget.initialDraft?.interestPayout ??
+      InterestPayout.monthly;
   late WalletType _type = _editableWalletType(_originalType ?? WalletType.cash);
   late String? _selectedBank = _initialBankSelection();
   late String? _selectedEWallet = _initialEWalletSelection();
@@ -290,6 +295,7 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
                 _interestRateController.text.trim().isNotEmpty
             ? double.tryParse(_interestRateController.text.trim())
             : null,
+        interestPayout: _payout,
         purpose: widget.initialDraft?.purpose ?? WalletPurpose.spending,
         savingsKind: widget.initialDraft?.savingsKind,
       ),
@@ -297,6 +303,13 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
   }
 
   bool _supportsInterestRate(WalletType type) => isBankOrEWalletType(type);
+
+  /// Whether a usable rate above 0 is typed, so how often it pays is worth
+  /// asking.
+  bool get _paysInterest {
+    final rate = double.tryParse(_interestRateController.text.trim());
+    return isValidAnnualInterestRatePercent(rate) && rate! > 0;
+  }
 
   Widget _buildTypeChip(WalletType type, AppColors colors) {
     final selected = type == _type;
@@ -643,6 +656,8 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
                       decimal: true,
                     ),
                     inputFormatters: const [RateInputFormatter()],
+                    // Shows or hides how often it pays as the rate is typed.
+                    onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
                       labelText: 'Annual Interest Rate (%)',
                       hintText: 'Optional',
@@ -663,6 +678,11 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
                       return null;
                     },
                   ),
+                  if (_paysInterest)
+                    InterestPayoutPicker(
+                      payout: _payout,
+                      onChanged: (choice) => setState(() => _payout = choice),
+                    ),
                 ],
                 const SizedBox(height: 20),
                 SizedBox(

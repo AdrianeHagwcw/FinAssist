@@ -16,7 +16,7 @@ const List<({String title, List<_Faq> faqs})> _sections = [
       (
         question: 'How do I record money?',
         answer:
-            'Tap + and choose Expense, Income or Transfer. Then choose where the money is: Cash on Hand, Cash in Bank, Both, or Savings. A transfer moves money between your own wallets, so it is not counted as money in or money out.',
+            'Tap + and choose Expense, Income or Transfer. Then choose where the money is: Cash on Hand, Cash in Bank, Both, or Savings. A transfer moves money between your own wallets, so it is not counted as money in or money out. If your bank or e-wallet charged a fee, type it and choose which wallet in the transfer pays it; it is recorded as a Service Charge and never taken from goal money.',
       ),
       (
         question: 'What do Inflow and Outflow mean?',
@@ -58,7 +58,9 @@ const List<({String title, List<_Faq> faqs})> _sections = [
             'savings, time deposits, bank accounts and e-wallets. FinAssist '
             'shows the interest, the tax and what you get, and adds what you '
             'get to your balance. Interest on a loan you pay is not taxed '
-            'this way.',
+            'this way. On the 1st after a bank or e-wallet pays, FinAssist '
+            'reminds you, and Home shows a note for a week, to add what your '
+            'app shows came in. Set how often it pays in Edit wallet.',
       ),
       (
         question: 'Where do I see what was left each month?',
@@ -88,7 +90,7 @@ const List<({String title, List<_Faq> faqs})> _sections = [
       (
         question: 'Can I use FinAssist offline?',
         answer:
-            'Previously loaded records remain available offline. New entries wait on your device until you reconnect. Connect before signing out or changing devices so your latest changes are saved to your account.',
+            'Yes. FinAssist opens without internet and shows what is saved on this phone. You can add income, expenses and transfers, and scan receipts. Voice Entry works offline only in a language your phone has downloaded for offline use. New entries stay on the phone and upload when you are back online; a line on Home says how far they have got. AI answers in the chat need internet. Connect before signing out or changing phones so your latest changes reach your account.',
       ),
       (
         question: 'How do I save a copy or delete my account?',
