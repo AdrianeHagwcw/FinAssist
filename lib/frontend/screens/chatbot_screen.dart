@@ -69,20 +69,6 @@ String _localizedActionMessage(
               'you confirm.',
 };
 
-/// Said when a price could not be looked up online, before the question
-/// carries on without it.
-String _priceLookupFallback(ChatLanguage language) => switch (language) {
-  ChatLanguage.english =>
-    "I couldn't look up the price online right now, so let's work it out "
-        'here.',
-  ChatLanguage.tagalog =>
-    'Hindi ko makita ang presyo online ngayon, kaya dito na lang natin ito '
-        'alamin.',
-  ChatLanguage.taglish =>
-    "Hindi ko ma-check ang price online ngayon, so dito na lang natin "
-        'i-compute.',
-};
-
 String _localizedFailureMessage(
   ChatLanguage language,
   String english,
@@ -603,8 +589,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
           answer = productPriceQuery != null && localReply.pending != null
               // No price online, so the question carries on here, the way
               // it does offline: which one, or type the price.
-              ? '${say(_priceLookupFallback)}\n\n'
-                    '${localReply.text}'
+              ? localReply.text
               : productPriceQuery != null
               ? failureText(
                   'I could not find a reliable current price right now. '

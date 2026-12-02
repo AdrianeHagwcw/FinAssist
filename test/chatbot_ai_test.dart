@@ -69,6 +69,9 @@ class _FakeFinancialAssistant implements FinancialAssistant {
   }) async {
     productPriceRequests++;
     requestedProduct = product;
+    if (fail) {
+      throw const FinancialAssistantFailure('simulated price lookup failure');
+    }
     return GroundedProductPriceAnswer(
       text: 'AirPods Pro listings show prices from ₱9,990.',
       sources: const [
@@ -350,6 +353,19 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a failed price lookup just asks which one, with no excuse', (
+    tester,
+  ) async {
+    final assistant = _FakeFinancialAssistant()..fail = true;
+    await _pumpChat(tester, assistant: assistant);
+
+    await _ask(tester, 'Can I buy AirPods?');
+
+    expect(assistant.productPriceRequests, 1);
+    expect(find.textContaining('Which AirPods'), findsOneWidget);
+    expect(find.textContaining('look up the price'), findsNothing);
   });
 
   testWidgets('sends a Taglish financial-insights request to Gemini', (
