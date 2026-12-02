@@ -725,6 +725,43 @@ void main() {
       expect(reply.useLocalAnswer, isFalse);
     });
 
+    test('managing spending better gets tips, not the total spent', () {
+      for (final question in [
+        'How can I manage my spending better?',
+        'How do I reduce my expenses?',
+        'How can I spend less?',
+        'How do I stop overspending?',
+        'Where can I cut costs?',
+        'Am I spending too much?',
+        'How can I pay my debt faster?',
+        'How do I manage my bills?',
+        'Paano ko mababawasan ang gastos ko?',
+        'Paano ko mababayaran agad ang utang ko?',
+        'Sobra ba ang gastos ko?',
+        'Should I prioritize savings or bills more?',
+      ]) {
+        final reply = ask(question);
+        expect(reply.keepUnderAi, isTrue, reason: question);
+        expect(reply.useLocalAnswer, isFalse, reason: question);
+      }
+      // How it is going: the last thirty days against the thirty before.
+      final progress = ask('Based on my records, am I improving?');
+      // Food every day lately, almost none before: more spent, so not yet.
+      expect(progress.text, startsWith('Not yet, going by your spending.'));
+      expect(progress.text, contains('for the last thirty days'));
+      expect(progress.text, isNot(contains('only help with money')));
+      expect(progress.useLocalAnswer, isFalse);
+
+      // Asking for a figure still gets the exact figure.
+      for (final question in [
+        'How much did I spend this month?',
+        'How much can I spend today?',
+        'Magkano ang gastos ko?',
+      ]) {
+        expect(ask(question).useLocalAnswer, isTrue, reason: question);
+      }
+    });
+
     test('plans a purchase goal from the stated price and timeline', () {
       final reply = ask(
         'I want to buy a house worth 4999999 in the next 2 years '

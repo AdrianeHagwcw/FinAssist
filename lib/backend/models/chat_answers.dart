@@ -1325,11 +1325,104 @@ bool _has(String text, List<String> phrases) =>
 bool _hasRoot(String text, List<String> roots) =>
     text.trim().split(' ').any((word) => roots.any(word.contains));
 
+/// "How can I spend less?", "Am I spending too much?", "Paano ko mababawasan
+/// ang gastos ko?": asks how to do better or how it is going, so it gets
+/// tips rather than a total, a list of bills or the money left today.
+bool _asksHowToDoBetter(String text) {
+  if (_has(text, ['how much', 'how many', 'magkano', 'ilan'])) return false;
+  final mentionsSpending = _hasRoot(text, [
+    'spend',
+    'spent',
+    'expense',
+    'gastos',
+    'gastus',
+    'ginastos',
+  ]);
+  // "Is my spending too high?", "Bakit ang laki ng gastos ko?"
+  if (mentionsSpending &&
+      _has(text, [
+        'too much',
+        'too high',
+        'too big',
+        'why',
+        'sobra',
+        'masyado',
+        'bakit',
+        'ang laki',
+      ])) {
+    return true;
+  }
+  final asksHow = _has(text, [
+    'how',
+    'paano',
+    'pano',
+    'what should',
+    'should i',
+    'which should',
+    'dapat ko bang',
+    'dapat bang',
+    'alin ang',
+    'what can i do',
+    'where can i',
+    'ano ang dapat',
+    'anong dapat',
+    'ano dapat',
+    'tips',
+    'tip',
+    'ways',
+    'advice',
+    'help me',
+  ]);
+  final toDoBetter =
+      _hasRoot(text, [
+        'manage',
+        'pamahala',
+        'control',
+        'kontrol',
+        'reduce',
+        'lower',
+        'lessen',
+        'cut',
+        'improve',
+        'better',
+        'wise',
+        'faster',
+        'grow',
+        'increase',
+        'handle',
+        'overspend',
+        'impulse',
+        'save',
+        'priorit',
+        'bawas',
+        'iwas',
+        'ayus',
+        'ayos',
+        'tipid',
+        'dagdag',
+        'bilis',
+        'agad',
+        'abot',
+        'unahin',
+      ]) ||
+      _has(text, [
+        'less',
+        'pay off',
+        'pay first',
+        'stop spending',
+        'stop buying',
+        'avoid spending',
+      ]);
+  return asksHow && toDoBetter;
+}
+
 _Intent? _intentOf(String text) {
   final words = text.trim().split(' ');
   if (words.every(_greetings.contains)) return _Intent.greeting;
 
-  if (_asksSpendingComparison(text)) return _Intent.advice;
+  if (_asksSpendingComparison(text) || _asksProgress(text)) {
+    return _Intent.advice;
+  }
   if (_has(text, [
     'insight',
     'insights',
@@ -1350,26 +1443,28 @@ _Intent? _intentOf(String text) {
         'ano ang kaya mo',
         'paano ka gamitin',
       ]) &&
-      !_hasRoot(text, ['budget', 'badyet'])) {
+      !_hasRoot(text, ['budget', 'badyet']) &&
+      !_asksHowToDoBetter(text)) {
     return _Intent.help;
   }
-  if (_has(text, [
-    'can i spend',
-    'safe to spend',
-    'left to spend',
-    'daily limit',
-    'budget today',
-    'budget for today',
-    'budget ko ngayon',
-    'pwede kong gastusin',
-    'pwede ko pang gastusin',
-    'pwede ko gastusin',
-    'natitira ngayon',
-    'gumastos ngayon',
-    'gumastos today',
-    'gastos ngayon',
-    'gastos today',
-  ])) {
+  if (!_asksHowToDoBetter(text) &&
+      _has(text, [
+        'can i spend',
+        'safe to spend',
+        'left to spend',
+        'daily limit',
+        'budget today',
+        'budget for today',
+        'budget ko ngayon',
+        'pwede kong gastusin',
+        'pwede ko pang gastusin',
+        'pwede ko gastusin',
+        'natitira ngayon',
+        'gumastos ngayon',
+        'gumastos today',
+        'gastos ngayon',
+        'gastos today',
+      ])) {
     return _Intent.safeToday;
   }
   if (RegExp(
@@ -1471,7 +1566,8 @@ _Intent? _intentOf(String text) {
         'suhestiyon',
       ]) ||
       _hasRoot(text, ['tipid']) ||
-      (_has(text, ['paano', 'pano', 'how']) && _hasRoot(text, ['ipon']))) {
+      (_has(text, ['paano', 'pano', 'how']) && _hasRoot(text, ['ipon'])) ||
+      _asksHowToDoBetter(text)) {
     return _Intent.advice;
   }
   if (_has(text, [
@@ -1703,6 +1799,8 @@ const _financeWords = [
   'cost',
   'financial',
   'finance',
+  'finances',
+  'records',
   'baon',
   'gastos',
   'ipon',
@@ -2413,6 +2511,35 @@ ChatReply _advice(FinanceSnapshot records, String question, bool fil) {
   if (_asksSpendingComparison(question)) {
     return _spendingPatternComparison(records, question, fil).protected();
   }
+  // This month against the one before, from the records. Not protected, so
+  // online it can still be explained in words, with this as the fallback.
+  if (_asksProgress(question)) {
+    final comparison = _spendingPatternComparison(
+      records,
+      question,
+      fil,
+      days: const [30],
+    );
+    final month = compareSpendingPeriods(
+      records.transactions,
+      now: records.now,
+      days: 30,
+    );
+    if (month.recent.expenseCount == 0 || month.previous.expenseCount == 0) {
+      return comparison;
+    }
+    // The yes or no first, then the figures behind it.
+    final verdict = month.recent.amount < month.previous.amount
+        ? (fil ? 'Oo, batay sa gastos mo.' : 'Yes, going by your spending.')
+        : month.recent.amount > month.previous.amount
+        ? (fil
+              ? 'Hindi pa, batay sa gastos mo.'
+              : 'Not yet, going by your spending.')
+        : (fil
+              ? 'Halos pareho, batay sa gastos mo.'
+              : 'About the same, going by your spending.');
+    return ChatReply('$verdict ${comparison.text}', filipino: fil);
+  }
   if (records.transactions.isEmpty) {
     return ChatReply(
       fil
@@ -2843,6 +2970,21 @@ ChatReply _budgetEnough(FinanceSnapshot records, bool fil) {
   return ChatReply('$covered $lasting', filipino: fil);
 }
 
+/// "Am I improving?", "Umuunlad ba ako?": how things are going lately.
+bool _asksProgress(String text) => _has(text, [
+  'improving',
+  'progress',
+  'progressing',
+  'doing better',
+  'doing well',
+  'how am i doing',
+  'better off',
+  'umuunlad',
+  'umuusad',
+  'gumaganda',
+  'umaayos',
+]);
+
 bool _asksSpendingComparison(String text) {
   final asksToCompare = _has(text, [
     'compare',
@@ -2856,6 +2998,13 @@ bool _asksSpendingComparison(String text) {
     'changed',
     'increased',
     'decreased',
+    'go up',
+    'went up',
+    'gone up',
+    'go down',
+    'went down',
+    'tumaas',
+    'bumaba',
     'kumpara',
     'ikumpara',
     'paghambingin',
@@ -2869,8 +3018,9 @@ bool _asksSpendingComparison(String text) {
 ChatReply _spendingPatternComparison(
   FinanceSnapshot records,
   String question,
-  bool fil,
-) {
+  bool fil, {
+  List<int>? days,
+}) {
   final normalized = question.toLowerCase();
   final periods = <int>[];
   if (RegExp(r'\b(days?|daily|araw)\b').hasMatch(normalized)) periods.add(3);
@@ -2880,9 +3030,8 @@ ChatReply _spendingPatternComparison(
   if (RegExp(r'\b(months?|monthly|buwan|buwanan)\b').hasMatch(normalized)) {
     periods.addAll([30, 90]);
   }
-  final selectedPeriods = periods.isEmpty
-      ? const [3, 7, 30, 90]
-      : periods.toSet();
+  final selectedPeriods =
+      days ?? (periods.isEmpty ? const [3, 7, 30, 90] : periods.toSet());
 
   final lines = <String>[];
   for (final days in selectedPeriods) {
@@ -2938,6 +3087,22 @@ ChatReply _spendingPatternComparison(
     final lower = recent.amount < previous.amount;
     final recentCategory = _topRecordedCategory(recent)?.key;
     final previousCategory = _topRecordedCategory(previous)?.key;
+    // One sentence when both periods went mostly to the same thing.
+    final categories =
+        recentCategory != null && recentCategory == previousCategory
+        ? (fil
+              ? 'Sa parehong panahon, karamihan ay sa $recentCategory.'
+              : 'Both periods went mostly to $recentCategory.')
+        : '${recentCategory == null
+                  ? ''
+                  : fil
+                  ? 'Kamakailan, karamihan ay sa $recentCategory.'
+                  : 'Most spending was $recentCategory recently.'} '
+              '${previousCategory == null
+                  ? ''
+                  : fil
+                  ? 'Noong naunang panahon, karamihan ay sa $previousCategory.'
+                  : 'In the earlier period, it was mostly $previousCategory.'}';
     final now = formatPeso(recent.amount);
     final before = formatPeso(previous.amount);
     lines.add(
@@ -2947,18 +3112,14 @@ ChatReply _spendingPatternComparison(
                     ? 'Mas mataas'
                     : lower
                     ? 'Mas mababa'
-                    : 'Halos pareho'} ang naitalang gastos. '
-                '${recentCategory == null ? '' : 'Kamakailan, karamihan ay sa $recentCategory.'} '
-                '${previousCategory == null ? '' : 'Noong naunang panahon, karamihan ay sa $previousCategory.'}'
+                    : 'Halos pareho'} ang naitalang gastos. $categories'
           : 'You recorded $now in expenses for $windowLabel '
                 'and $before for $priorLabel. Recorded spending '
                 'was ${higher
                     ? 'higher'
                     : lower
                     ? 'lower'
-                    : 'about the same'}. '
-                '${recentCategory == null ? '' : 'Most spending was $recentCategory recently.'} '
-                '${previousCategory == null ? '' : 'In the earlier period, it was mostly $previousCategory.'}',
+                    : 'about the same'}. $categories',
     );
   }
 

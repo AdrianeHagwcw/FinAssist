@@ -108,8 +108,8 @@ String _localizedFailureMessage(
         : english.startsWith('Your records changed')
         ? 'Nagbago ang iyong records habang sumasagot ako. Magtanong muli '
               'para magamit ko ang updated na impormasyon.'
-        : 'Hindi available ang AI ngayon. Hindi nabago ang iyong financial '
-              'records. Subukan muli mamaya.',
+        : 'Hindi ko masagot iyan ngayon. Hindi nabago ang iyong records. '
+              'Subukan muli maya-maya.',
   ChatLanguage.taglish =>
     english.startsWith('I could not find')
         ? 'Hindi ako nakahanap ng reliable na current price ngayon. '
@@ -121,25 +121,9 @@ String _localizedFailureMessage(
         : english.startsWith('Your records changed')
         ? 'Nagbago ang records mo habang sumasagot ako. Ask again para '
               'magamit ko ang updated information.'
-        : 'AI unavailable ngayon. Hindi nabago ang financial records mo. '
-              'Subukan muli mamaya.',
+        : "Hindi ko masagot 'yan ngayon. Hindi nabago ang records mo. "
+              'Try again maya-maya.',
 };
-
-/// Said above Fin's own answer when Gemini couldn't answer: why, and that
-/// what follows comes from the records. Fin's answer goes under it whole.
-String _aiUnavailableNotice(ChatLanguage language, String reason) =>
-    switch (language) {
-      ChatLanguage.english =>
-        'AI is unavailable right now: $reason\n\n'
-            'The following is verified FinAssist guidance from your saved '
-            'records:',
-      ChatLanguage.tagalog =>
-        'Hindi available ang AI ngayon. Ang sumusunod ay verified FinAssist '
-            'guidance mula sa iyong saved records:',
-      ChatLanguage.taglish =>
-        'AI unavailable ngayon. Ang sumusunod ay verified FinAssist guidance '
-            'mula sa saved records mo:',
-    };
 
 class ChatbotScreen extends StatefulWidget {
   const ChatbotScreen({
@@ -511,58 +495,60 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         ];
         try {
           final assistant = widget.assistant ?? FirebaseFinancialAssistant();
-          final geminiAnswer = await requestFinancialAssistant(() async {
-            if (productPriceQuery != null) {
-              groundedPriceAnswer = await assistant.lookupProductPrices(
-                product: productPriceQuery,
-                responseLanguage: shownLanguage,
-              );
-              return groundedPriceAnswer!.text;
-            }
-            if (usesReportSavingsSuggestions) {
-              final insights = calculateFinancialInsights(
-                records.transactions,
-                now: records.now,
-                spendingBudget: records.periodBudget,
-              );
-              final suggestions = await assistant.explainInsights(
-                insights,
-                responseLanguage: shownLanguage,
-              );
-              final allowsGeneralAdviceNumbers =
-                  localReply.keepUnderAi && !localReply.isVerifiedGoalPlan;
-              if (suggestions.isEmpty ||
-                  !suggestions.every(
-                    (suggestion) =>
-                        isUsableFinancialExplanation(
-                          suggestion,
-                          allowNumbers: true,
-                        ) &&
-                        (allowsGeneralAdviceNumbers ||
-                            isVerifiedFinancialExplanation(
-                              suggestion,
-                              records,
-                            )),
-                  )) {
-                throw const FinancialAssistantFailure(
-                  'The AI returned unusable savings suggestions.',
+          final geminiAnswer = plainChatText(
+            await requestFinancialAssistant(() async {
+              if (productPriceQuery != null) {
+                groundedPriceAnswer = await assistant.lookupProductPrices(
+                  product: productPriceQuery,
+                  responseLanguage: shownLanguage,
                 );
+                return groundedPriceAnswer!.text;
               }
-              final generated = suggestions.join('\n\n');
-              return localReply.keepUnderAi
-                  ? '$generated\n\n${localReply.text}'
-                  : generated;
-            }
-            return assistant.answerQuestion(
-              question: text,
-              records: records,
-              history: history,
-              responseLanguage: shownLanguage,
-              verifiedGoalPlan: localReply.isVerifiedGoalPlan
-                  ? localReply.text
-                  : null,
-            );
-          });
+              if (usesReportSavingsSuggestions) {
+                final insights = calculateFinancialInsights(
+                  records.transactions,
+                  now: records.now,
+                  spendingBudget: records.periodBudget,
+                );
+                final suggestions = await assistant.explainInsights(
+                  insights,
+                  responseLanguage: shownLanguage,
+                );
+                final allowsGeneralAdviceNumbers =
+                    localReply.keepUnderAi && !localReply.isVerifiedGoalPlan;
+                if (suggestions.isEmpty ||
+                    !suggestions.every(
+                      (suggestion) =>
+                          isUsableFinancialExplanation(
+                            suggestion,
+                            allowNumbers: true,
+                          ) &&
+                          (allowsGeneralAdviceNumbers ||
+                              isVerifiedFinancialExplanation(
+                                suggestion,
+                                records,
+                              )),
+                    )) {
+                  throw const FinancialAssistantFailure(
+                    'The AI returned unusable savings suggestions.',
+                  );
+                }
+                final generated = suggestions.join('\n\n');
+                return localReply.keepUnderAi
+                    ? '$generated\n\n${localReply.text}'
+                    : generated;
+              }
+              return assistant.answerQuestion(
+                question: text,
+                records: records,
+                history: history,
+                responseLanguage: shownLanguage,
+                verifiedGoalPlan: localReply.isVerifiedGoalPlan
+                    ? localReply.text
+                    : null,
+              );
+            }),
+          );
           final allowsGeneralAdviceNumbers =
               localReply.keepUnderAi && !localReply.isVerifiedGoalPlan;
           if (productPriceQuery == null &&
@@ -588,10 +574,10 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             answer = geminiAnswer;
           } else if (chartData != null) {
             answer = geminiAnswer;
-          } else if (route.mode == FinancialResponseMode.hybrid ||
-              localReply.isVerifiedGoalPlan ||
-              localReply.keepUnderAi) {
+          } else if (localReply.isVerifiedGoalPlan || localReply.keepUnderAi) {
             // Keep the app's deterministic figures alongside the explanation.
+            // Only those: "not sure what you're asking" or "money questions
+            // only" under a real answer would contradict it.
             answer =
                 RegExp(
                   r"\bnot sure what you're asking\b",
@@ -616,6 +602,13 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
             'FinAssist Gemini chat failed (${error.kind.name}); '
             'showing verified local guidance.',
           );
+          // The real reason, for testing only: never in a release build.
+          if (kDebugMode) {
+            debugPrint(
+              'FinAssist Gemini failure: ${error.message} '
+              'Cause: ${error.cause}',
+            );
+          }
           answer = productPriceQuery != null && localReply.pending != null
               // No price online, so the question carries on here, the way
               // it does offline: which one, or type the price.
@@ -638,8 +631,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                   chartData,
                   shownLanguage == ChatLanguage.tagalog ? 'Tagalog' : 'English',
                 )
-              : '${say((language) => _aiUnavailableNotice(language, error.message))}'
-                    '\n\n${localReply.text}';
+              // Fin's own answer alone: a notice above it only confuses.
+              : localReply.text;
         }
       }
 
@@ -728,8 +721,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         ],
       );
       final english =
-          'AI is unavailable right now: ${error.message} Your saved '
-          'financial records were not changed. Please try again later.';
+          "I couldn't answer that right now. Your saved records were not "
+          'changed. Please try again in a moment.';
       final taglish = fallbackLanguage == ChatLanguage.taglish;
       setState(() {
         _messages.add({
@@ -1360,7 +1353,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         // A thin edge keeps a white bubble visible on a light page.
         border: isUser ? null : Border.all(color: colors.border),
       ),
-      child: Text(
+      // Hold to select and copy, so a question can be asked again quickly.
+      child: SelectableText(
         message,
         style: TextStyle(
           fontSize: 15,

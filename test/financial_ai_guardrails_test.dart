@@ -237,6 +237,19 @@ void main() {
     );
   });
 
+  test('generated chat text loses its formatting marks', () {
+    expect(
+      plainChatText(
+        '## Tips\n'
+        '*   **Pay bills first:** ₱4,000 is due.\n'
+        '- Cut *eating out*, -₱500 a week.',
+      ),
+      'Tips\n'
+      '• Pay bills first: ₱4,000 is due.\n'
+      '• Cut eating out, -₱500 a week.',
+    );
+  });
+
   test(
     'record-level facts identify repeated bill pressure without IDs or notes',
     () {

@@ -62,15 +62,19 @@ Do not invent prices or say that all purchases are affordable when the user
 has not supplied their prices and the relevant complete budget information.
 Explain what information is missing and offer a practical way to prioritize
 the purchases against recorded income, expenses, essential costs, and goals.
-Keep the answer short and use familiar words. When verified figures are
+Keep the answer short and use familiar words: under 70 words, either two or
+three short sentences or up to three short points that each start with "- ".
+Give only the most useful points, with no opening line that restates the
+question and no closing summary. Write plain text only: no bold, no asterisks,
+no headings. When verified figures are
 available in the supplied summary, include the relevant peso amounts,
 percentages, dates, and counts exactly or clearly rounded from those figures.
 Always write Philippine peso amounts with the peso sign immediately before the
 number, such as ₱10,000 or -₱500. Never show a monetary amount as a bare
 number. Use % for percentages and leave dates and record counts without a
 peso sign.
-Name the reporting period and explain which recorded figures support the
-answer. Never invent a figure or calculate a new raw-record total in Gemini;
+Use only the one or two recorded figures that best support the answer, and
+name the period they cover. Never invent a figure or calculate a new raw-record total in Gemini;
 the app-calculated metrics are authoritative.
 Do not guarantee affordability, returns or future income. For a changed price
 or timeline, ask the user to restate the complete goal so the app can calculate
@@ -370,6 +374,8 @@ class FirebaseFinancialAssistant implements FinancialAssistant {
         (!allowsGeneralNumericAdvice(question) &&
             !isVerifiedFinancialExplanation(text, records)) ||
         isUncertainFinancialExplanation(text)) {
+      // What was turned away, for testing only: never in a release build.
+      if (kDebugMode) debugPrint('FinAssist rejected Gemini answer: $text');
       throw const FinancialAssistantFailure(
         'The AI returned an unverified explanation.',
       );
@@ -997,6 +1003,14 @@ ${responseLanguage == null ? '' : 'Write the explanation entirely in ${responseL
     }
   }
 }
+
+/// Generated text as plain chat text, like Fin's own answers: list marks
+/// become "• ", and bold, italic and heading marks go.
+String plainChatText(String text) => text
+    .replaceAll(RegExp(r'^[ \t]*[*-][ \t]+', multiLine: true), '• ')
+    .replaceAll(RegExp(r'^[ \t]*#+[ \t]*', multiLine: true), '')
+    .replaceAll(RegExp(r'\*+|__'), '')
+    .trim();
 
 List<String> parseFinancialSuggestions(String text) {
   final normalized = text.replaceAll(RegExp(r'\*\*|__'), '');

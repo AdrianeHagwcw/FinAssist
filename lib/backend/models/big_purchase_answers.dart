@@ -218,7 +218,9 @@ String _number(double value) => value == value.roundToDouble()
 /// toward a date the user gave.
 String _paceNote(SavingPace pace, bool fil, {bool forDeadline = false}) {
   final rough = pace.isRough
-      ? (fil ? ', kaya tantiya pa lang ito' : ", so it's only a rough guess")
+      ? (fil
+            ? ', at mas magiging eksakto ito habang dumarami ang records mo'
+            : ', and it gets more exact as you keep recording')
       : '';
   if (forDeadline) {
     return fil

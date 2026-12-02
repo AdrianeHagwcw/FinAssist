@@ -165,7 +165,8 @@ void main() {
       find.textContaining('₱208,333.30 per month for 24 months'),
       findsOneWidget,
     );
-    expect(find.textContaining('AI is unavailable right now'), findsOneWidget);
+    // Fin's own answer alone, with no notice about the failure above it.
+    expect(find.textContaining('AI is unavailable'), findsNothing);
   });
 
   testWidgets(
@@ -178,7 +179,7 @@ void main() {
       await tester.pump(financialAssistantTimeout + const Duration(seconds: 1));
       await tester.pump();
       expect(
-        find.textContaining('AI is unavailable right now'),
+        find.textContaining('Start by recording every expense'),
         findsOneWidget,
       );
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
@@ -421,7 +422,7 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (widget) =>
-              widget is Text &&
+              widget is SelectableText &&
               widget.data?.contains('mobile data: Bills') == true,
         ),
         findsOneWidget,
@@ -703,10 +704,8 @@ void main() {
 
     await _ask(tester, 'May payo ka ba para sa aking pera?');
 
-    expect(
-      find.textContaining('Hindi available ang AI ngayon'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Simulan sa pagtala'), findsOneWidget);
+    expect(find.textContaining('AI ngayon'), findsNothing);
   });
 
   testWidgets('validates an empty question', (tester) async {
@@ -802,21 +801,13 @@ void main() {
       await _ask(tester, 'Pahingi ng tips para makatipid this month');
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('AI is unavailable right now'),
-        findsOneWidget,
-      );
-      expect(
         find.textContaining('Start by recording every expense'),
         findsOneWidget,
       );
 
       await tester.tap(find.text('Translate into Tagalog'));
       await tester.pumpAndSettle();
-      // The notice and Fin's answer both have Tagalog in the app.
-      expect(
-        find.textContaining('Hindi available ang AI ngayon'),
-        findsOneWidget,
-      );
+      // Fin's answer has its own Tagalog in the app.
       expect(find.textContaining('Simulan sa pagtala'), findsOneWidget);
       expect(assistant.translated, isEmpty);
     });
@@ -830,9 +821,13 @@ void main() {
       await _ask(tester, 'Paano ko ibubudget ang pera ko?');
       await tester.pumpAndSettle();
 
-      final bubble = find.textContaining('Hindi available ang AI ngayon');
+      final bubble = find.textContaining('Simpleng paraan ng pag-budget');
       expect(bubble, findsOneWidget);
-      final text = tester.widget<Text>(bubble).data!;
+      final text = tester
+          .widget<SelectableText>(
+            find.ancestor(of: bubble, matching: find.byType(SelectableText)),
+          )
+          .data!;
       // Every paragraph of it, not just the last.
       expect(text, contains('Simpleng paraan ng pag-budget'));
       expect(text, contains('Unahin ang bills'));
