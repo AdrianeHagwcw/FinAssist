@@ -611,11 +611,14 @@ class Debt {
     return extra > 0.005 ? extra : 0;
   }
 
+  /// When the last payment falls due, on the same date the Bill Planner
+  /// gives it.
   DateTime? get lastDueDate => firstDueDate == null
       ? null
       : lastDueDateFor(firstDueDate!, frequency.recurrence, paymentCount);
 
-  /// When payment [number] (from 1) falls due.
+  /// When payment [number] (from 1) falls due, on the same date the Bill
+  /// Planner gives it.
   DateTime? dueDateOf(int number) => firstDueDate == null
       ? null
       : lastDueDateFor(firstDueDate!, frequency.recurrence, number);

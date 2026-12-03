@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/bill.dart';
 import '../models/debt.dart';
 import '../utils/categories.dart';
+import '../utils/ph_time.dart';
 import 'bill_service.dart';
 import 'firestore_write.dart';
 import 'wallet_service.dart';
@@ -707,6 +708,46 @@ class DebtService {
       }
     } on FirebaseException catch (error) {
       debugPrint('Plan kinds: $error');
+    }
+  }
+
+  /// Lines up twice-a-month schedules saved before their dates were fixed
+  /// ([twiceAMonthRepair]): a plan's last and first dates, its last
+  /// payment's amount, and dates still to come that the schedule no longer
+  /// has. Writes only what differs, so each is done once; offline, it waits
+  /// for the next start. Never throws: it is a background tidy-up.
+  static Future<void> alignTwiceAMonthDates() async {
+    try {
+      final bills = [
+        for (final bill in await BillService.loadBills())
+          if (bill.recurrence == BillRecurrence.semiMonthly) bill,
+      ];
+      if (bills.isEmpty) return;
+      final plans = {for (final debt in await loadDebts()) debt.id: debt};
+      final today = philippineNow();
+
+      for (final bill in bills) {
+        final plan = plans[bill.debtId];
+        // A plan that is settled keeps the dates it was closed with.
+        if (bill.debtId != null &&
+            (plan == null || plan.status != DebtStatus.active)) {
+          continue;
+        }
+        final repair = twiceAMonthRepair(
+          bill,
+          await BillService.loadInstancesForBill(bill.id),
+          today: today,
+          planEnd: plan?.lastDueDate,
+          planStart: plan == null || plan.paidBefore <= 0
+              ? null
+              : plan.dueDateOf(plan.paidBefore + 1),
+        );
+        if (!repair.isEmpty) {
+          BillService.applyTwiceAMonthRepair(bill.id, repair);
+        }
+      }
+    } catch (error) {
+      debugPrint('Twice-a-month dates: $error');
     }
   }
 

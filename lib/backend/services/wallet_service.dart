@@ -1192,6 +1192,8 @@ class WalletService {
   /// Kept pure so the once-only rule can be checked without a database: a
   /// record with [Wallet.maturityInterestRecorded] set is left out, and the
   /// fixed [TimeDepositInterest.entryId] makes a second write the same entry.
+  /// A closed (archived) record is left out too: closed early or removed as a
+  /// mistake, it never reaches its end date, so it earns nothing there.
   static List<TimeDepositInterest> pendingTimeDepositInterest(
     List<Wallet> wallets, {
     DateTime? now,
@@ -1199,7 +1201,8 @@ class WalletService {
     final when = now ?? DateTime.now();
     return [
       for (final wallet in wallets)
-        if (wallet.timeDepositStatusAt(when) == TimeDepositStatus.matured &&
+        if (!wallet.archived &&
+            wallet.timeDepositStatusAt(when) == TimeDepositStatus.matured &&
             !wallet.maturityInterestRecorded)
           TimeDepositInterest(
             wallet: wallet,
@@ -1252,7 +1255,9 @@ class WalletService {
       final snapshot = await transaction.get(walletReference);
       if (!snapshot.exists) return;
       final wallet = Wallet.fromMap(snapshot.id, snapshot.data());
-      if (wallet.timeDepositStatusAt(now) != TimeDepositStatus.matured ||
+      // Closed since it was read: nothing to write down.
+      if (wallet.archived ||
+          wallet.timeDepositStatusAt(now) != TimeDepositStatus.matured ||
           wallet.maturityInterestRecorded) {
         return;
       }

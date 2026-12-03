@@ -15,6 +15,7 @@ import '../widgets/back_to_home.dart';
 import '../theme/app_theme.dart';
 import '../../backend/utils/date_format.dart';
 import '../../backend/utils/money_format.dart';
+import '../../backend/utils/ph_time.dart';
 import 'bill_detail_screen.dart';
 import '../widgets/bill_form_sheet.dart';
 import '../widgets/bill_status_badge.dart';
@@ -79,7 +80,7 @@ class BillCalendarScreen extends StatefulWidget {
 }
 
 class _BillCalendarScreenState extends State<BillCalendarScreen> {
-  late final DateTime _today = _dateOnly(widget.today ?? DateTime.now());
+  late final DateTime _today = _dateOnly(widget.today ?? philippineNow());
   late final Stream<List<Bill>> _bills =
       widget.bills ?? BillService.watchBills();
 

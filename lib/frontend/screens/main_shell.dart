@@ -111,6 +111,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     // Older loans get told apart from installments, so their payments read
     // as debt payments, once each.
     DebtService.fillPlanKinds();
+    // Twice-a-month schedules saved before their dates were fixed follow
+    // them, once each.
+    unawaited(DebtService.alignTwiceAMonthDates());
     // Apply any fixed-interest charges that came due while the app was away.
     unawaited(DebtService.processDueFixedInterestCharges(now: philippineNow()));
     ReminderService.opened.addListener(_openReminder);

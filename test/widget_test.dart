@@ -6917,10 +6917,19 @@ void main() {
       // February is short, so the second date falls on the last day.
       expect(
         bill(
+          firstDueDate: DateTime(2026, 1, 15),
+          recurrence: BillRecurrence.semiMonthly,
+        ).occurrencesIn(2026, 2),
+        [DateTime(2026, 2, 15), DateTime(2026, 2, 28)],
+      );
+      // Started after the 15th, the other date is fifteen days before it:
+      // the 5th and the 20th, not the 20th and the month's last day.
+      expect(
+        bill(
           firstDueDate: DateTime(2026, 1, 20),
           recurrence: BillRecurrence.semiMonthly,
         ).occurrencesIn(2026, 2),
-        [DateTime(2026, 2, 20), DateTime(2026, 2, 28)],
+        [DateTime(2026, 2, 5), DateTime(2026, 2, 20)],
       );
     });
 

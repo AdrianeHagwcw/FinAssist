@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../utils/ph_time.dart';
+
 /// How often a bill comes back.
 enum BillRecurrence {
   once('One time', 'Happens once, on the due date.'),
@@ -232,24 +234,28 @@ class Bill {
     return dates;
   }
 
-  /// Twice a month: the day it started on, and fifteen days later. A pay
-  /// deducted on the 15th and the 30th lands on both.
+  /// Twice a month: once in each half of the month, fifteen days apart
+  /// where the month allows. Started on the 15th, it falls on the 15th and
+  /// the 30th (the 28th in February), the way a deduction from pay works.
+  /// Started on the 20th, on the 5th and the 20th; on the 30th or 31st, on
+  /// the 15th and the month's last day.
   static List<DateTime> _twiceAMonth(DateTime first, int year, int month) {
     if (year < first.year || (year == first.year && month < first.month)) {
       return const [];
     }
 
-    final dates = [
-      _clampDay(year, month, first.day),
-      _clampDay(year, month, first.day + 15),
+    final day = first.day;
+    final firstHalf = day <= 15 ? day : (day - 15 < 15 ? day - 15 : 15);
+    final secondHalf = day <= 15 ? day + 15 : day;
+    // The first is never past the 15th and the second never before the
+    // 16th, so the two never fall on the same date.
+    return [
+      for (final date in [
+        _clampDay(year, month, firstHalf),
+        _clampDay(year, month, secondHalf),
+      ])
+        if (!date.isBefore(first)) date,
     ];
-    // The second can land on the same day as the first in a short month.
-    final unique = <DateTime>[];
-    for (final date in dates) {
-      if (date.isBefore(first) || unique.contains(date)) continue;
-      unique.add(date);
-    }
-    return unique;
   }
 
   static List<DateTime> _repeatEveryMonths(
@@ -404,7 +410,7 @@ class BillInstance {
     if (status == BillStatus.skipped) return BillUrgency.skipped;
     if (isCarriedForward) return BillUrgency.moved;
 
-    final today = _dateOnly(now ?? DateTime.now());
+    final today = _dateOnly(now ?? philippineNow());
     final due = _dateOnly(dueDate);
 
     if (due.isBefore(today)) return BillUrgency.overdue;
@@ -438,9 +444,10 @@ class BillInstance {
 }
 
 /// The due date of payment number [count] for a schedule starting on
-/// [firstDueDate]: the last payment of an installment. Monthly dates keep the
-/// original day where the month allows, so the 31st lands on the 28th in
-/// February without every later payment moving earlier too.
+/// [firstDueDate]: the last payment of an installment, or a lender's interest
+/// date. Always a date the Bill Planner gives the same schedule. Monthly
+/// dates keep the original day where the month allows, so the 31st lands on
+/// the 28th in February without every later payment moving earlier too.
 DateTime lastDueDateFor(
   DateTime firstDueDate,
   BillRecurrence recurrence,
@@ -459,11 +466,16 @@ DateTime lastDueDateFor(
     case BillRecurrence.fortnightly:
       return DateTime(first.year, first.month, first.day + 14 * steps);
     case BillRecurrence.semiMonthly:
-      // Two to a month, so every second step is a whole month on.
-      final moved = _addMonths(first, steps ~/ 2);
-      return steps.isEven
-          ? moved
-          : DateTime(moved.year, moved.month, moved.day + 15);
+      // Counted along the Planner's own dates, one in each half of the
+      // month. Every month from the first holds at least one, so this ends
+      // within [count] months.
+      var left = steps + 1;
+      for (var month = 0; ; month++) {
+        final at = DateTime(first.year, first.month + month);
+        for (final date in Bill._twiceAMonth(first, at.year, at.month)) {
+          if (--left == 0) return date;
+        }
+      }
     case BillRecurrence.monthly:
       return _addMonths(first, steps);
     case BillRecurrence.quarterly:
@@ -473,6 +485,130 @@ DateTime lastDueDateFor(
     case BillRecurrence.yearly:
       return _addMonths(first, 12 * steps);
   }
+}
+
+/// What a twice-a-month schedule saved before its dates were fixed needs
+/// changed to follow them. Empty when nothing does.
+class TwiceAMonthRepair {
+  const TwiceAMonthRepair({
+    this.endDate,
+    this.startDate,
+    this.removeIds = const [],
+    this.amounts = const {},
+  });
+
+  /// The schedule's new last date, when it moved.
+  final DateTime? endDate;
+
+  /// The schedule's new first date, when it moved.
+  final DateTime? startDate;
+
+  /// Dates the schedule no longer has, still to come and never touched.
+  final List<String> removeIds;
+
+  /// Untouched dates that should ask for a different amount, by id: a
+  /// plan's last payment when it differs from the others.
+  final Map<String, double> amounts;
+
+  bool get isEmpty =>
+      endDate == null &&
+      startDate == null &&
+      removeIds.isEmpty &&
+      amounts.isEmpty;
+}
+
+/// Lines [bill], paid twice a month, up with the dates it falls due on now.
+///
+/// For a plan's schedule, [planEnd] and [planStart] are where its payments
+/// run, worked out from the plan; an older schedule may hold dates worked
+/// out the old way. A date the schedule no longer has is taken away only
+/// when it is still to come (from [today]) and nothing was done with it:
+/// unpaid, nothing carried in or out. Anything else stays as a record.
+TwiceAMonthRepair twiceAMonthRepair(
+  Bill bill,
+  Iterable<BillInstance> instances, {
+  required DateTime today,
+  DateTime? planEnd,
+  DateTime? planStart,
+}) {
+  if (bill.recurrence != BillRecurrence.semiMonthly) {
+    return const TwiceAMonthRepair();
+  }
+
+  DateTime? moved(DateTime? wanted, DateTime? stored) {
+    if (wanted == null) return null;
+    final day = _dateOnly(wanted);
+    return stored != null && _dateOnly(stored) == day ? null : day;
+  }
+
+  final endDate = moved(planEnd, bill.endDate);
+  final startDate = moved(planStart, bill.startDate);
+  final end =
+      endDate ?? (bill.endDate == null ? null : _dateOnly(bill.endDate!));
+  final start =
+      startDate ?? (bill.startDate == null ? null : _dateOnly(bill.startDate!));
+
+  bool onSchedule(DateTime date) =>
+      (end == null || !date.isAfter(end)) &&
+      (start == null || !date.isBefore(start)) &&
+      bill._occurrencesIn(date.year, date.month).contains(date);
+
+  final todayOnly = _dateOnly(today);
+  final removeIds = <String>[];
+  final amounts = <String, double>{};
+  for (final instance in instances) {
+    final untouched =
+        instance.status == BillStatus.unpaid &&
+        instance.amountPaid <= 0 &&
+        instance.paymentIds.isEmpty &&
+        instance.carriedOver <= 0 &&
+        instance.carriedInto == null;
+    if (!untouched) continue;
+
+    // The date it was made for is in its id; the date shown may have been
+    // moved by hand.
+    final madeFor = _scheduledDateOf(instance.id, bill.id);
+    if (madeFor == null) continue;
+
+    if (!onSchedule(madeFor)) {
+      if (!_dateOnly(instance.dueDate).isBefore(todayOnly)) {
+        removeIds.add(instance.id);
+      }
+      continue;
+    }
+
+    // The last payment was made asking for the usual amount when the stored
+    // last date was off. Only fixed while it still asks for exactly that, so
+    // an amount changed by hand is left alone.
+    final last = bill.lastAmount;
+    if (last != null &&
+        madeFor == end &&
+        (instance.amount - bill.amount).abs() <= 0.005 &&
+        (instance.amount - last).abs() > 0.005) {
+      amounts[instance.id] = last;
+    }
+  }
+
+  return TwiceAMonthRepair(
+    endDate: endDate,
+    startDate: startDate,
+    removeIds: removeIds,
+    amounts: amounts,
+  );
+}
+
+/// The date [billInstanceId] built [id] from, or null when [id] is not one
+/// of [billId]'s dates (a payoff or a lender's interest charge, say).
+DateTime? _scheduledDateOf(String id, String billId) {
+  final prefix = '${billId}_';
+  if (!id.startsWith(prefix)) return null;
+  final digits = id.substring(prefix.length);
+  if (!RegExp(r'^\d{8}$').hasMatch(digits)) return null;
+  return DateTime(
+    int.parse(digits.substring(0, 4)),
+    int.parse(digits.substring(4, 6)),
+    int.parse(digits.substring(6)),
+  );
 }
 
 DateTime _addMonths(DateTime date, int months) {
@@ -519,9 +655,8 @@ double carryOverFrom(BillInstance? previous, {DateTime? now}) {
   if (previous.status == BillStatus.skipped) return 0;
   // Already moved once; it is owed in the occurrence it moved to.
   if (previous.carriedInto != null) return 0;
-  if (!_dateOnly(previous.dueDate).isBefore(_dateOnly(now ?? DateTime.now()))) {
-    return 0;
-  }
+  final today = _dateOnly(now ?? philippineNow());
+  if (!_dateOnly(previous.dueDate).isBefore(today)) return 0;
 
   return previous.remaining;
 }

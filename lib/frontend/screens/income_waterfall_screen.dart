@@ -17,6 +17,7 @@ import '../theme/app_theme.dart';
 import '../../backend/utils/date_format.dart';
 import '../../backend/utils/income_sources.dart';
 import '../../backend/utils/money_format.dart';
+import '../../backend/utils/ph_time.dart';
 import '../widgets/bill_status_badge.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/choice_grid.dart';
@@ -102,6 +103,10 @@ enum _Step { income, bills, goal, summary }
 
 class _IncomeWaterfallScreenState extends State<IncomeWaterfallScreen> {
   late final DateTime _today = widget.today ?? DateTime.now();
+
+  /// Today on the Philippine calendar, for the bills: which are offered,
+  /// which carry over and which are overdue, as in the Bill Planner.
+  late final DateTime _billsToday = widget.today ?? philippineNow();
 
   late final Stream<List<Wallet>> _wallets =
       widget.wallets ?? WalletService.watchWallets();
@@ -277,11 +282,15 @@ class _IncomeWaterfallScreenState extends State<IncomeWaterfallScreen> {
     try {
       final bills =
           await (widget.loadBills ??
-              () => AllocationService.loadOutstandingBills(now: _today))();
+              () => AllocationService.loadOutstandingBills(now: _billsToday))();
       if (!mounted) return;
 
       setState(() {
-        final today = DateTime(_today.year, _today.month, _today.day);
+        final today = DateTime(
+          _billsToday.year,
+          _billsToday.month,
+          _billsToday.day,
+        );
         final nextMonth = DateTime(today.year, today.month + 1);
         final shownBills = bills.where((bill) {
           final due = DateTime(
@@ -799,7 +808,7 @@ class _IncomeWaterfallScreenState extends State<IncomeWaterfallScreen> {
             allocation: allocation,
             controller: _billControllers[allocation.instance.id]!,
             leftAlone: _leftAlone.contains(allocation.instance.id),
-            today: _today,
+            today: _billsToday,
             onPayChanged: (pay) {
               final id = allocation.instance.id;
               if (pay) _fillBill(allocation.instance, _income - _plan.toBills);

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../models/app_transaction.dart';
+import '../models/bill.dart';
 import '../models/transfer_direction.dart';
 import '../models/wallet.dart';
 import 'categories.dart';
@@ -161,7 +162,12 @@ String _tag(AppTransaction entry, CsvLookups lookups) {
   if (instanceId != null) {
     if (instanceId.endsWith('_payoff')) return 'Paid off early';
     for (final bill in lookups.billTags.entries) {
-      if (instanceId.startsWith('${bill.key}_')) return bill.value;
+      // A loan's interest charges are paid under a schedule of their own,
+      // and read as a payment of that loan in the app too.
+      if (instanceId.startsWith('${bill.key}_') ||
+          instanceId.startsWith('${fixedInterestBillId(bill.key)}_')) {
+        return bill.value;
+      }
     }
     return 'Bill payment';
   }
