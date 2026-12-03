@@ -895,6 +895,24 @@ void main() {
       expect(find.text('“Pamasahe 50 pesos”'), findsOneWidget);
     });
 
+    testWidgets('a number the phone split in two shows as one', (tester) async {
+      final speech = FakeSpeech();
+      await pumpScreen(
+        tester,
+        VoiceRecognitionScreen(autoStart: true, input: speech),
+      );
+      await tester.pump();
+      // "Add salary one thousand fifty", said with a pause.
+      speech.hear!('add salary 1000 50');
+      await tester.pump();
+      expect(find.text('add salary 1050'), findsOneWidget);
+      speech.end!(null);
+      await tester.pump();
+
+      expect(find.text('add salary 1050'), findsOneWidget);
+      expect(find.text('₱1,050'), findsOneWidget);
+    });
+
     testWidgets('a Tagalog bill command shows what it heard, then Add Bill', (
       tester,
     ) async {
@@ -1650,7 +1668,37 @@ void main() {
         await finish(tester);
       });
 
-      testWidgets('offline, it listens on the phone only', (tester) async {
+      testWidgets('words cleared at a pause are kept, the next added on', (
+        tester,
+      ) async {
+        // As a phone sent offline while two phrases were said with a pause.
+        await begin(tester);
+        await android.status('listening');
+        await android.words('I ate at Jollibee');
+        await android.words('');
+        await android.words('it costs');
+        await android.words('it costs 150 pesos');
+        await android.words('', last: true);
+
+        expect(heard.last, 'I ate at Jollibee it costs 150 pesos');
+        expect(ends, [null]);
+        await finish(tester);
+      });
+
+      testWidgets('a number glued from parts shown first is pulled apart', (
+        tester,
+      ) async {
+        // "Add salary eighty thousand five hundred", said with a pause.
+        await begin(tester);
+        await android.status('listening');
+        await android.words('add salary 80,000');
+        await android.words('add salary 80,000,500', last: true);
+
+        expect(heard.last, 'add salary 80500');
+        await finish(tester);
+      });
+
+      testWidgets('offline, it uses the usual engine', (tester) async {
         android = AndroidSpeech(tester);
         addTearDown(android.dispose);
         input = SpeechInput(
@@ -1658,7 +1706,8 @@ void main() {
           isOnline: () async => false,
         );
         await listen();
-        expect(android.listenArguments['onDevice'], isTrue);
+        // The offline-only engine refused every listen after the first.
+        expect(android.listenArguments['onDevice'], isFalse);
 
         // The language isn't downloaded for offline use.
         await android.error('error_language_unavailable');

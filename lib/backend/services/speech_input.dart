@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_to_text.dart' as speech;
 
+import '../models/voice_command.dart';
 import 'connection_status.dart';
 
 /// Why voice entry could not listen.
@@ -94,8 +95,7 @@ class SpeechInput {
           : SpeechProblem.noPermission;
     }
 
-    // Offline, the phone is asked to turn speech into text by itself, never
-    // through the internet. That works only for a language it has
+    // Offline, the phone can turn speech into text only in a language it has
     // downloaded for offline use.
     final offline = !await _isOnline();
 
@@ -113,6 +113,13 @@ class SpeechInput {
     var stopped = false;
     Timer? lastWords;
     Timer? tooLong;
+    // Offline, the phone clears its words at each pause and hears the next
+    // ones afresh, so what came before the clearing is kept and added to.
+    var earlier = '';
+    var shown = '';
+    // Everything the phone has written in this listen, so a number it glues
+    // together from parts it showed before can be pulled apart again.
+    final written = <String>[];
 
     void end() {
       if (stopped || !current()) return;
@@ -174,14 +181,25 @@ class SpeechInput {
         onResult: (result) {
           if (!current() || stopped) return;
           active = true;
-          onWords(result.recognizedWords);
+          final said = result.recognizedWords.trim();
+          final words = unglueNumbers(said, written);
+          written.add(said);
+          if (words.isEmpty) {
+            earlier = shown;
+          } else {
+            shown = earlier.isEmpty ? words : '$earlier $words';
+            onWords(shown);
+          }
           if (result.finalResult) end();
         },
         listenOptions: speech.SpeechListenOptions(
           // Offline, phones have no English (Philippines) or Filipino, only
           // English (US), so voice entry listens in that whatever was picked.
           localeId: offline ? 'en-US' : localeId,
-          onDevice: offline,
+          // Never the phone's separate offline-only engine (onDevice): on a
+          // real phone it refused every listen after the first. The usual
+          // engine uses the downloaded English (US) by itself when offline.
+          onDevice: false,
           partialResults: true,
           cancelOnError: true,
           pauseFor: stopOnSilence

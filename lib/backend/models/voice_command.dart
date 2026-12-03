@@ -431,10 +431,15 @@ const _incomeVerbs =
     // From someone: "galing kay lola", "mula kay tito".
     r'galing kay|galing kina|mula kay|mula kina|from my';
 
+/// The words after a number that make it a count of payments.
+const _countWords =
+    r'(?:na\s+)?(?:months?|monthly payments?|payments?|gives|'
+    r'buwan|hulog|hulugan|beses|times|weeks?|linggo|installments?)\b';
+
 /// "12 months", "12 na buwan", "12 payments", "12 gives", "12 hulog".
 final _paymentCount = RegExp(
-  r'\b(\d{1,3})\s*(?:na\s+)?(?:months?|monthly payments?|payments?|gives|'
-  r'buwan|hulog|hulugan|beses|times|weeks?|linggo|installments?)\b',
+  r'\b(\d{1,3})\s*'
+  '$_countWords',
   caseSensitive: false,
 );
 
@@ -678,7 +683,75 @@ String spokenNumbersToDigits(String text) {
     i = run.end;
   }
   out.write(text.substring(copied));
-  return out.toString();
+  return joinSplitNumbers(out.toString());
+}
+
+/// A round number and a smaller one after it, as a phone writes "one
+/// hundred fifty" said with a pause: "100 50" or "1000-50". Never a count
+/// of payments, as in "48,000 12 months".
+final _splitNumber = RegExp(
+  r'\b(\d{1,3}(?:,\d{3})+|\d+)(?:\s*[-–]\s*|\s+(?:and\s+)?)(\d{1,3})\b'
+  r'(?![.,]\d|\s*'
+  '$_countWords)',
+  caseSensitive: false,
+);
+
+final _writtenNumber = RegExp(r'\d{1,3}(?:,\d{3})+|\d+');
+
+/// Numbers the phone glued together. Having first written "80,000", it may
+/// write "eighty thousand five hundred" as "80000500" or "80,000,500", and
+/// "one hundred fifty" as "10050" after "100". A number that is one of
+/// [earlier]'s with a smaller one stuck on its zeros is taken as their sum.
+/// [earlier] is what the phone wrote before in the same listen; a number
+/// never seen in parts, such as "10,050" said whole, is left as it is.
+String unglueNumbers(String text, Iterable<String> earlier) {
+  final seen = {
+    for (final before in earlier)
+      for (final written in [before, spokenNumbersToDigits(before)])
+        for (final match in _writtenNumber.allMatches(written))
+          match[0]!.replaceAll(',', ''),
+  }.toList()..sort((a, b) => b.length.compareTo(a.length));
+  return text.replaceAllMapped(_writtenNumber, (match) {
+    final digits = match[0]!.replaceAll(',', '');
+    for (final part in seen) {
+      if (part.length >= digits.length || !digits.startsWith(part)) continue;
+      final rest = digits.substring(part.length);
+      final round = int.tryParse(part);
+      final added = int.tryParse(rest);
+      if (round == null || added == null || rest.startsWith('0')) continue;
+      var room = 1;
+      for (var i = 0; i < rest.length; i++) {
+        room *= 10;
+      }
+      if (round % 100 == 0 && round % room == 0) return '${round + added}';
+    }
+    return match[0]!;
+  });
+}
+
+/// "100 50" as 150, "1000 500" as 1500, "2,000 300 50" as 2350. Only a
+/// round hundred or thousand takes the number after it, and only one that
+/// fits in its zeros, so "100 500" and "150 2" stay apart.
+String joinSplitNumbers(String text) {
+  while (true) {
+    var joined = false;
+    text = text.replaceAllMapped(_splitNumber, (match) {
+      // Too long to be a number is left as it was.
+      final round = int.tryParse(match[1]!.replaceAll(',', '')) ?? 1;
+      final small = match[2]!;
+      final room = switch (small.length) {
+        1 => 10,
+        2 => 100,
+        _ => 1000,
+      };
+      if (round % 100 != 0 || round % room != 0 || int.parse(small) == 0) {
+        return match[0]!;
+      }
+      joined = true;
+      return '${round + int.parse(small)}';
+    });
+    if (!joined) return text;
+  }
 }
 
 const _units = {

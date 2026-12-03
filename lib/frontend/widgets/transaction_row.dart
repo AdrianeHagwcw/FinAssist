@@ -50,6 +50,9 @@ String loanIconAsset(AppTransaction transaction) =>
       );
     case TransactionType.goal:
       return (label: '', sign: '');
+    // Recorded, not moved: no sign, as for a goal.
+    case TransactionType.savings:
+      return (label: 'Savings', sign: '');
   }
 }
 
@@ -94,6 +97,7 @@ class TransactionRow extends StatelessWidget {
       // A goal claim moves nothing, so it takes the neutral internal blue
       // rather than green or red.
       TransactionType.goal => appPrimaryBlue,
+      TransactionType.savings => appPrimaryBlue,
     };
     final direction = transactionDirection(t, wallets);
     final masked = context.select<AppSettingsProvider, bool>(
@@ -123,7 +127,10 @@ class TransactionRow extends StatelessWidget {
       // looking for "the one around seven".
       ?formatTransactionTime(t.date),
       // A transfer or goal row already names its wallet in the title.
-      if (t.type != TransactionType.transfer && !t.isGoalMovement)
+      // A savings row names its savings in the note instead.
+      if (t.type != TransactionType.transfer &&
+          !t.isGoalMovement &&
+          !t.isSavingsRecord)
         t.isLegacy ? 'Before wallets' : wallet,
       if (t.isBillPayment) 'Bill payment',
       // What this installment payment cost in interest, as Reports counts it.
@@ -176,6 +183,11 @@ class TransactionRow extends StatelessWidget {
                   // The same icon as Goals on Home, so the row is known.
                   TransactionType.goal => Image.asset(
                     'assets/icons/icons8-goal-96.png',
+                    width: 22,
+                    height: 22,
+                  ),
+                  TransactionType.savings => Image.asset(
+                    WalletPurpose.savings.iconAsset!,
                     width: 22,
                     height: 22,
                   ),

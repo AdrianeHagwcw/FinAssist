@@ -220,7 +220,9 @@ class _VoiceRecognitionScreenState extends State<VoiceRecognitionScreen>
   }
 
   void _onWords(String words) {
-    if (mounted && _step == _Step.listening) setState(() => _words = words);
+    if (!mounted || _step != _Step.listening) return;
+    // "1000 50" is shown as the 1050 that was said.
+    setState(() => _words = joinSplitNumbers(words));
   }
 
   void _onStopped(SpeechProblem? problem) {

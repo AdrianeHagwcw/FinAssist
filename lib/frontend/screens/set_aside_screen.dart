@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../backend/models/app_transaction.dart';
 import '../../backend/models/goal.dart';
+import '../../backend/models/transfer_direction.dart';
 import '../../backend/models/wallet.dart';
 import '../widgets/transfer_sheet.dart';
 import '../../backend/services/goal_service.dart';
@@ -15,6 +16,8 @@ import '../widgets/item_card.dart';
 import '../widgets/money_text.dart';
 import '../widgets/savings_form_parts.dart';
 import '../widgets/set_aside_record_sheet.dart';
+import '../widgets/close_savings_sheet.dart';
+import '../widgets/matured_savings_sheet.dart';
 
 /// The user's savings: the accounts they keep money in rather than spend
 /// from, what is free in them, and what goals hold there.
@@ -126,18 +129,12 @@ class _SetAsideScreenState extends State<SetAsideScreen> {
             kind: wallet.savingsType,
             balance: wallet.balance,
           ),
-          // Goal money sets the lowest a savings balance can be fixed to, so
-          // editing waits for the goals.
-          onEdit: !goalsLoaded
-              ? null
-              : () => _editRecord(
-                  wallet,
-                  minimumBalance: goalMoneyInWallet(goals, wallet.id),
-                ),
+          onEdit: () => _editRecord(wallet),
           onDelete: goalsLoaded
-              ? () => _deleteRecord(wallet, goals: goals)
+              ? () => _closeRecord(wallet, goals: goals, wallets: wallets)
               : null,
           deleteKey: Key('delete-savings-${wallet.id}'),
+          closes: true,
           details: [
             ...savingsRecordDetails(
               kind: wallet.savingsType,
@@ -160,36 +157,129 @@ class _SetAsideScreenState extends State<SetAsideScreen> {
     ];
   }
 
-  Future<void> _editRecord(Wallet wallet, {double minimumBalance = 0}) async {
-    final saved = await showSetAsideRecordSheet(
-      context,
-      wallet: wallet,
-      minimumBalance: minimumBalance,
-    );
+  Future<void> _editRecord(Wallet wallet) async {
+    final saved = await showSetAsideRecordSheet(context, wallet: wallet);
     if (saved == true && mounted) setState(() {});
   }
 
-  Future<void> _deleteRecord(Wallet wallet, {required List<Goal> goals}) async {
-    final goalAmount = goalMoneyInWallet(goals, wallet.id);
-    final balanceWarning = wallet.balance > 0
-        ? ' Its ${formatPeso(wallet.balance)} balance will no longer be '
-              'included in FinAssist totals. This does not withdraw or move '
-              'money from the real account.'
-        : '';
-    final goalWarning = goalAmount > 0
-        ? ' ${formatPeso(goalAmount)} assigned to goals will still be recorded, '
-              'but this savings record will be hidden.'
-        : '';
-    final confirmed = await confirmDestructive(
-      context,
-      title: 'Delete ${wallet.name}?',
-      message:
-          'This savings record will be hidden from your Savings screen. '
-          'Its past transactions will be kept.$balanceWarning$goalWarning',
-    );
-    if (!confirmed || !mounted) return;
+  /// The transaction history, as the Transfer sheet reads it.
+  Stream<List<AppTransaction>> get _history =>
+      widget.transactions ??
+      (widget.wallets == null
+          ? WalletService.watchTransactions()
+          : Stream.value(const <AppTransaction>[]));
 
-    WalletService.archiveWallet(wallet.id);
+  /// Opens Transfer with the live wallets and history, from Savings into
+  /// wallets.
+  Future<void> _openTransfer(List<Wallet> wallets) => showTransferSheet(
+    context,
+    fromSavings: true,
+    wallets: widget.wallets == null
+        ? WalletService.watchWallets()
+        : Stream.value(wallets),
+    initialWallets: wallets,
+    transactions: _history,
+  );
+
+  /// Closes savings the way a bank account is closed, never erasing it: its
+  /// money goes back to wallets, every move shows in Transactions, and its
+  /// history stays. Only a record no wallet's money ever touched can be
+  /// removed as entered by mistake.
+  Future<void> _closeRecord(
+    Wallet wallet, {
+    required List<Goal> goals,
+    required List<Wallet> wallets,
+  }) async {
+    final goalAmount = goalMoneyInWallet(goals, wallet.id);
+    if (goalAmount > 0.005) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          shape: dialogShape,
+          title: const Text('Move the goal money first'),
+          content: Text(
+            '${formatPeso(goalAmount)} in ${wallet.name} is set aside for '
+            'goals. Take it out of those goals first, then close it.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    if (wallet.balance <= 0.005) {
+      final confirmed = await confirmDestructive(
+        context,
+        title: 'Close ${wallet.name}?',
+        message: 'It is empty, so no money moves. Its history stays.',
+        action: 'Close',
+        icon: Icons.cancel_outlined,
+      );
+      if (confirmed && mounted) WalletService.archiveWallet(wallet.id);
+      return;
+    }
+
+    // Past its end date, a time deposit is claimed or renewed with what
+    // the bank actually paid.
+    if (wallet.isTimeDeposit && canBeTransferSource(wallet)) {
+      await showMaturedSavingsSheet(
+        context,
+        wallet: wallet,
+        wallets: wallets,
+        goals: goals,
+      );
+      return;
+    }
+
+    final history = await _history.first;
+    if (!mounted) return;
+    final choice = await showCloseSavingsSheet(
+      context,
+      wallet: wallet,
+      wallets: wallets,
+      transactions: history,
+      // A savings deposit's interest comes too, after the 20% tax.
+      total:
+          wallet.balance +
+          (wallet.savingsType == SavingsKind.savingsDeposit
+              ? wallet.unrecordedInterestAfterTax(transactions: history)
+              : 0),
+      allowMistake: !savingsTouchedWallets(wallet, history),
+    );
+    if (choice == null || !mounted) return;
+
+    if (choice.mistake) {
+      final confirmed = await confirmDestructive(
+        context,
+        title: 'Entered by mistake?',
+        message:
+            "No wallet's money ever went into ${wallet.name}, so it is "
+            'removed and its ${formatPeso(wallet.balance)} leaves your '
+            'totals. Transactions will show it was removed.',
+        action: 'Remove',
+      );
+      if (confirmed && mounted) WalletService.removeSavings(wallet);
+      return;
+    }
+    if (wallet.isTimeDeposit) {
+      WalletService.closeTimeDepositEarly(
+        wallet: wallet,
+        received: choice.received,
+        to: choice.to,
+      );
+    } else {
+      WalletService.returnSavings(
+        wallet: wallet,
+        to: choice.to,
+        transactions: history,
+        wallets: wallets,
+      );
+    }
   }
 
   Future<void> _addRecord(
@@ -301,19 +391,7 @@ class _SetAsideScreenState extends State<SetAsideScreen> {
           height: 52,
           child: ElevatedButton(
             key: const Key('savings-transfer'),
-            onPressed: () => showTransferSheet(
-              context,
-              fromSavings: true,
-              wallets: widget.wallets == null
-                  ? WalletService.watchWallets()
-                  : Stream.value(wallets),
-              initialWallets: wallets,
-              transactions:
-                  widget.transactions ??
-                  (widget.wallets == null
-                      ? WalletService.watchTransactions()
-                      : Stream.value(const <AppTransaction>[])),
-            ),
+            onPressed: () => _openTransfer(wallets),
             style: openButtonStyle(),
             child: const Text(
               'Transfer',

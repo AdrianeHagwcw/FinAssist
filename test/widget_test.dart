@@ -71,6 +71,7 @@ import 'package:testapp/backend/utils/unique_name.dart';
 import 'package:testapp/frontend/widgets/goal_progress.dart';
 import 'package:testapp/frontend/widgets/interest_sheet.dart';
 import 'package:testapp/frontend/widgets/savings_form_parts.dart';
+import 'package:testapp/frontend/widgets/item_card.dart';
 import 'package:testapp/backend/utils/income_sources.dart';
 import 'package:testapp/frontend/widgets/money_text.dart';
 import 'package:testapp/frontend/widgets/installment_form_sheet.dart';
@@ -81,6 +82,15 @@ import 'package:testapp/frontend/widgets/transaction_row.dart';
 import 'package:testapp/frontend/widgets/transfer_sheet.dart';
 import 'package:testapp/frontend/widgets/wallet_picker.dart';
 import 'package:testapp/frontend/widgets/wallet_form_sheet.dart';
+
+/// Picks [bank] in a savings sheet's "Which bank is it in?" list.
+Future<void> pickSavingsBank(WidgetTester tester, String bank) async {
+  await tester.ensureVisible(find.byKey(const Key('savings-bank')));
+  await tester.tap(find.byKey(const Key('savings-bank')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(bank).last);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   test('secondary text is readable on every background, in both modes', () {
@@ -1243,7 +1253,7 @@ void main() {
       );
     });
 
-    testWidgets('a record set up at sign up can still be fixed', (
+    testWidgets('a record set up at sign up can still be renamed', (
       tester,
     ) async {
       String? name;
@@ -1274,10 +1284,6 @@ void main() {
       expect(find.text('50000'), findsOneWidget);
 
       await tester.enterText(
-        find.byKey(const Key('set-aside-balance')),
-        '5000',
-      );
-      await tester.enterText(
         find.byKey(const Key('set-aside-name')),
         'MP2 savings',
       );
@@ -1286,7 +1292,7 @@ void main() {
       await tester.pump();
 
       expect(name, 'MP2 savings');
-      expect(recorded, 5000, reason: 'a typo at sign up can be corrected');
+      expect(recorded, 50000, reason: 'money only moves by a transfer');
     });
 
     testWidgets('older time deposits remain editable without new metadata', (
@@ -1326,10 +1332,8 @@ void main() {
       expect(saves, 1);
     });
 
-    testWidgets('cannot correct savings below the amount assigned to goals', (
-      tester,
-    ) async {
-      var saves = 0;
+    testWidgets('a saved savings amount is not typed over', (tester) async {
+      String? name;
       double? recorded;
 
       await tester.pumpWidget(
@@ -1342,9 +1346,8 @@ void main() {
                 balance: 2500,
                 kind: SavingsKind.demandDeposit,
               ),
-              minimumBalance: 2500,
-              onSave: (_, amount) {
-                saves++;
+              onSave: (newName, amount) {
+                name = newName;
                 recorded = amount;
               },
             ),
@@ -1353,26 +1356,23 @@ void main() {
       );
       await tester.pump();
 
-      await tester.enterText(find.byKey(const Key('set-aside-balance')), '0');
-      await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
-      await tester.tap(find.byKey(const Key('set-aside-save')));
-      await tester.pump();
-
-      expect(saves, 0);
+      // Money only moves in or out by a transfer, so every change shows in
+      // Transactions.
+      final balance = tester.widget<TextField>(
+        find.byKey(const Key('set-aside-balance')),
+      );
+      expect(balance.readOnly, isTrue);
       expect(
-        find.textContaining('₱2,500 is already assigned to goals'),
+        find.text('To add or take out money, use Transfer.'),
         findsOneWidget,
       );
 
-      await tester.enterText(
-        find.byKey(const Key('set-aside-balance')),
-        '2500',
-      );
+      // The name can still be fixed; the amount stays what it was.
+      await tester.enterText(find.byKey(const Key('set-aside-name')), 'BPI');
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pump();
-
-      expect(saves, 1);
+      expect(name, 'BPI');
       expect(recorded, 2500);
     });
 
@@ -1446,6 +1446,8 @@ void main() {
         ),
         findsOneWidget,
       );
+      // A new record has to say which bank it is in.
+      expect(find.text('Choose the bank.'), findsOneWidget);
       expect(recorded, isNull);
       await tester.enterText(find.byKey(const Key('set-aside-balance')), '');
       await tester.ensureVisible(
@@ -1461,12 +1463,15 @@ void main() {
         find.byKey(const Key('set-aside-balance')),
         '20000',
       );
+      await pickSavingsBank(tester, 'Bank of the Philippine Islands (BPI)');
+      expect(find.text('Choose the bank.'), findsNothing);
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pump();
 
-      expect(name, 'Demand Deposit');
+      // Named from its bank, short, and its type.
+      expect(name, 'BPI Demand Deposit');
       expect(recorded, 20000);
     });
 
@@ -1498,6 +1503,7 @@ void main() {
       );
       String? name;
       Map<String, double>? from;
+      ({double amount, String? paidFrom})? fee;
       double? recorded;
       await tester.pumpWidget(
         ChangeNotifierProvider(
@@ -1520,9 +1526,10 @@ void main() {
                   ),
                 ]),
                 onSave: (n, amount) => recorded = amount,
-                onMoveIn: (n, amounts) {
+                onMoveIn: (n, amounts, charge) {
                   name = n;
                   from = amounts;
+                  fee = charge;
                 },
               ),
             ),
@@ -1575,18 +1582,25 @@ void main() {
       await tester.enterText(find.byKey(const Key('goal-funding-bdo')), '3000');
       await tester.pump();
       expect(find.text('Moving into this savings'), findsOneWidget);
+      await pickSavingsBank(tester, 'BDO Unibank');
 
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pumpAndSettle();
-      expect(name, 'Savings Deposit');
+      expect(name, 'BDO Unibank Savings Deposit');
       expect(from, {'bdo': 3000});
       expect(recorded, isNull, reason: 'moved in, not typed in');
+      // No service charge typed: none is taken.
+      expect(fee, (amount: 0.0, paidFrom: null));
     });
 
-    testWidgets('a new record left unnamed is called after its type', (
+    testWidgets('a new record is called after its bank and type', (
       tester,
     ) async {
+      tester.view.physicalSize = const Size(800, 2200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       String? name;
 
       await tester.pumpWidget(
@@ -1594,7 +1608,9 @@ void main() {
           theme: AppTheme.light,
           home: Scaffold(
             body: SetAsideRecordSheet(
-              wallets: [deposit(name: 'Demand Deposit', balance: 500)],
+              wallets: [
+                deposit(name: 'Land Bank Demand Deposit', balance: 500),
+              ],
               onSave: (newName, _) => name = newName,
             ),
           ),
@@ -1609,13 +1625,100 @@ void main() {
       expect(find.byKey(const Key('savings-source-wallets')), findsOneWidget);
       // An empty record is entered as 0 when it is already at the bank.
       await tester.enterText(find.byKey(const Key('set-aside-balance')), '0');
-      // A type name already exists, so the new record gets a unique suffix.
+      // A bank not in the list needs its name typed.
+      await pickSavingsBank(tester, 'Other bank');
+      await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('set-aside-save')));
+      await tester.pump();
+      expect(find.text('Enter the bank name.'), findsOneWidget);
+      expect(name, isNull);
+      await tester.enterText(
+        find.byKey(const Key('savings-other-bank')),
+        'Rural Bank of Lipa',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('set-aside-save')));
+      await tester.pump();
+      expect(name, 'Rural Bank of Lipa Demand Deposit');
+    });
+
+    testWidgets('a name already taken gets the next number', (tester) async {
+      tester.view.physicalSize = const Size(800, 2200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      String? name;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: SetAsideRecordSheet(
+              wallets: [
+                deposit(name: 'Land Bank Demand Deposit', balance: 500),
+              ],
+              onSave: (newName, _) => name = newName,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('new-savings-demandDeposit')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('set-aside-balance')), '0');
+      // "Land Bank of the Philippines" is shortened to "Land Bank".
+      await pickSavingsBank(tester, 'Land Bank of the Philippines');
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pump();
 
-      expect(name, 'Demand Deposit 2');
+      expect(name, 'Land Bank Demand Deposit 2');
+    });
+
+    test('a savings record name says its bank, short, and its type', () {
+      expect(
+        savingsRecordName('BDO Unibank', SavingsKind.demandDeposit),
+        'BDO Unibank Demand Deposit',
+      );
+      expect(
+        savingsRecordName(
+          'Rizal Commercial Banking Corporation (RCBC)',
+          SavingsKind.timeDeposit,
+        ),
+        'RCBC Time Deposit',
+      );
+      expect(
+        savingsRecordName('HSBC Philippines', SavingsKind.savingsDeposit),
+        'HSBC Savings Deposit',
+      );
+      // Too long with its type: the bank alone.
+      expect(
+        savingsRecordName(
+          'Cooperative Bank of Northern Mindanao',
+          SavingsKind.savingsDeposit,
+        ),
+        'Cooperative Bank of Northern Mindanao',
+      );
+      // The card doesn't say the type twice.
+      expect(
+        savingsRecordSubtitle(
+          name: 'BPI Time Deposit 2',
+          kind: SavingsKind.timeDeposit,
+          balance: 500,
+        ),
+        '₱500 saved',
+      );
+      expect(
+        savingsRecordSubtitle(
+          name: 'Emergency fund',
+          kind: SavingsKind.timeDeposit,
+          balance: 500,
+        ),
+        'Time Deposit · ₱500 saved',
+      );
     });
 
     testWidgets('a demand deposit can be funded from the selected wallets', (
@@ -1637,6 +1740,7 @@ void main() {
         sortOrder: 0,
       );
       Map<String, double>? movedFrom;
+      ({double amount, String? paidFrom})? fee;
       await tester.pumpWidget(
         ChangeNotifierProvider(
           create: (_) => AppSettingsProvider(),
@@ -1646,7 +1750,10 @@ void main() {
               body: SetAsideRecordSheet(
                 wallets: [bank],
                 goals: Stream.value(const <Goal>[]),
-                onMoveIn: (_, amounts) => movedFrom = amounts,
+                onMoveIn: (_, amounts, charge) {
+                  movedFrom = amounts;
+                  fee = charge;
+                },
               ),
             ),
           ),
@@ -1663,11 +1770,111 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('goal-funding-bdo')), '250');
       await tester.pump();
+      await pickSavingsBank(tester, 'BDO Unibank');
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pumpAndSettle();
 
       expect(movedFrom, {'bdo': 250});
+      expect(fee?.amount, 0);
+    });
+
+    testWidgets('moving savings in can carry a service charge', (tester) async {
+      tester.view.physicalSize = const Size(800, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final bank = Wallet(
+        id: 'bdo',
+        name: 'BDO',
+        type: WalletType.bank,
+        balance: 1000,
+        startingBalance: 1000,
+        receivesIncome: true,
+        archived: false,
+        sortOrder: 0,
+      );
+      ({double amount, String? paidFrom})? fee;
+      await tester.pumpWidget(
+        ChangeNotifierProvider(
+          create: (_) => AppSettingsProvider(),
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: Scaffold(
+              body: SetAsideRecordSheet(
+                wallets: [bank],
+                goals: Stream.value(const <Goal>[]),
+                onMoveIn: (_, _, charge) => fee = charge,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('new-savings-demandDeposit')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('savings-source-wallets')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cash in Bank'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('goal-funding-bdo')), '900');
+      await tester.pump();
+      await pickSavingsBank(tester, 'BDO Unibank');
+
+      // Optional: nothing asks who pays until a charge is typed.
+      expect(find.byKey(const ValueKey('savings-fee-from')), findsNothing);
+      await tester.enterText(
+        find.byKey(const Key('service-charge-amount')),
+        '15',
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('savings-fee-from')), findsOneWidget);
+
+      // Never taken on its own: the user picks the wallet that pays.
+      await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
+      await tester.tap(find.byKey(const Key('set-aside-save')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Choose the wallet that pays the service charge.'),
+        findsOneWidget,
+      );
+      expect(fee, isNull);
+
+      // Only the wallets in this move: BDO, giving, and the new savings.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('savings-fee-from')),
+      );
+      await tester.tap(find.byKey(const ValueKey('savings-fee-from')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('BDO Unibank Demand Deposit').hitTestable(),
+        findsWidgets,
+      );
+      await tester.tap(find.text('BDO').hitTestable().last);
+      await tester.pumpAndSettle();
+
+      // BDO keeps ₱100 after giving ₱900, so ₱150 is too much.
+      await tester.enterText(
+        find.byKey(const Key('service-charge-amount')),
+        '150',
+      );
+      await tester.pump();
+      expect(
+        find.text('BDO only has ₱100 free to pay the ₱150 service charge.'),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const Key('service-charge-amount')),
+        '15',
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
+      await tester.tap(find.byKey(const Key('set-aside-save')));
+      await tester.pumpAndSettle();
+
+      expect(fee, (amount: 15.0, paidFrom: 'bdo'));
     });
 
     testWidgets(
@@ -1790,9 +1997,7 @@ void main() {
       );
     });
 
-    testWidgets('an empty name or a negative balance is refused', (
-      tester,
-    ) async {
+    testWidgets('an empty name is refused', (tester) async {
       var saves = 0;
 
       await tester.pumpWidget(
@@ -1818,20 +2023,15 @@ void main() {
       await tester.pump();
       expect(find.text('Give it a name.'), findsOneWidget);
 
+      expect(saves, 0);
       await tester.enterText(
         find.byKey(const Key('set-aside-name')),
         'Savings',
       );
-      // A minus sign cannot be typed into an amount at all now, so a
-      // negative never reaches the check behind it.
-      await tester.enterText(find.byKey(const Key('set-aside-balance')), '-5');
-      expect(find.text('-5'), findsNothing);
-      expect(find.text('5'), findsOneWidget);
-
       await tester.ensureVisible(find.byKey(const Key('set-aside-save')));
       await tester.tap(find.byKey(const Key('set-aside-save')));
       await tester.pump();
-      expect(saves, 1, reason: '₱5 is a balance a record can hold');
+      expect(saves, 1);
     });
 
     test('a record is matured on its day, not before', () {
@@ -4167,6 +4367,7 @@ void main() {
         find.text('Choose an end date after the start date.'),
         findsOneWidget,
       );
+      expect(find.text('Choose the bank.'), findsOneWidget);
 
       // A demand deposit earns nothing, so only the balance is asked.
       await tester.ensureVisible(
@@ -4183,15 +4384,19 @@ void main() {
         find.byKey(const Key('onboarding-savings-balance')),
         '500',
       );
+      await pickSavingsBank(tester, 'Bank of the Philippine Islands (BPI)');
+      await tester.ensureVisible(
+        find.byKey(const Key('save-onboarding-savings')),
+      );
       await tester.tap(find.byKey(const Key('save-onboarding-savings')));
       await tester.pumpAndSettle();
-      expect(find.text('Demand Deposit'), findsOneWidget);
+      expect(find.text('BPI Demand Deposit'), findsOneWidget);
       // Deleting a savings record warns first; Cancel keeps it.
-      await tester.tap(find.byTooltip('Delete Demand Deposit'));
+      await tester.tap(find.byTooltip('Delete BPI Demand Deposit'));
       await tester.pumpAndSettle();
-      expect(find.text('Delete Demand Deposit?'), findsOneWidget);
+      expect(find.text('Delete BPI Demand Deposit?'), findsOneWidget);
       await tapText(tester, 'Cancel');
-      expect(find.text('Demand Deposit'), findsOneWidget);
+      expect(find.text('BPI Demand Deposit'), findsOneWidget);
       // Its card says plainly what this kind of savings does.
       expect(find.text('Take money out'), findsOneWidget);
       expect(find.text('Anytime'), findsOneWidget);
@@ -4333,7 +4538,7 @@ void main() {
       expect(saved!.bills.single.recurrence, BillRecurrence.monthly);
       expect(saved!.bills.single.firstDueDate, isA<DateTime>());
       expect(saved!.savingsAccounts, hasLength(1));
-      expect(saved!.savingsAccounts.single.name, 'Demand Deposit');
+      expect(saved!.savingsAccounts.single.name, 'BPI Demand Deposit');
       expect(saved!.savingsAccounts.single.kind, SavingsKind.demandDeposit);
       expect(saved!.savingsAccounts.single.balance, 500);
       expect(saved!.goals, hasLength(1));
@@ -9135,6 +9340,7 @@ void main() {
       WidgetTester tester, {
       List<Wallet> wallets = const [],
       List<Goal> goals = const [],
+      List<AppTransaction>? transactions,
     }) async {
       tester.view.physicalSize = const Size(800, 2200);
       tester.view.devicePixelRatio = 1.0;
@@ -9149,6 +9355,9 @@ void main() {
             home: SetAsideScreen(
               wallets: Stream.value(wallets),
               goals: Stream.value(goals),
+              transactions: transactions == null
+                  ? null
+                  : Stream.value(transactions),
               today: DateTime(2026, 9, 28),
             ),
           ),
@@ -9232,37 +9441,50 @@ void main() {
       expect(find.text('Total savings'), findsOneWidget);
     });
 
-    testWidgets('deleting a savings record asks first and can be cancelled', (
+    testWidgets('savings no wallet put money in: pick one, or a mistake', (
       tester,
     ) async {
       await pumpSetAside(
         tester,
-        wallets: [holding('s', 2000, WalletPurpose.savings)],
+        wallets: [
+          holding('s', 2000, WalletPurpose.savings),
+          Wallet(
+            id: 'bdo',
+            name: 'BDO',
+            type: WalletType.bank,
+            balance: 100,
+            startingBalance: 100,
+            receivesIncome: false,
+            archived: false,
+            sortOrder: 1,
+          ),
+        ],
       );
 
-      expect(find.byKey(const Key('delete-savings-s')), findsOneWidget);
+      // Closed like a bank account, never deleted.
+      expect(find.byTooltip('Close Savings'), findsOneWidget);
       await tester.tap(find.byKey(const Key('delete-savings-s')));
       await tester.pumpAndSettle();
+      expect(find.text('Close Savings'), findsOneWidget);
+      expect(find.text('Which bank or e-wallet gets it?'), findsOneWidget);
 
-      expect(find.text('Delete Savings?'), findsOneWidget);
+      // Nothing is sent anywhere until a wallet is picked.
+      await tester.tap(find.byKey(const Key('close-and-return')));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose where it goes.'), findsOneWidget);
+
+      // No wallet's money ever touched it, so it may be a mistake, and that
+      // is said plainly before anything goes.
+      await tester.tap(find.byKey(const Key('close-mistake')));
+      await tester.pumpAndSettle();
+      expect(find.text('Entered by mistake?'), findsOneWidget);
       expect(
-        find.textContaining(
-          'Its ₱2,000 balance will no longer be included in FinAssist totals.',
-        ),
+        find.textContaining('Transactions will show it was removed'),
         findsOneWidget,
       );
-      expect(
-        find.textContaining('This does not withdraw or move money'),
-        findsOneWidget,
-      );
-      expect(find.text('Cancel'), findsOneWidget);
-      expect(find.text('Delete'), findsOneWidget);
-
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-
       expect(find.byKey(const Key('set-aside-record-s')), findsOneWidget);
-      expect(find.byKey(const Key('delete-savings-s')), findsOneWidget);
     });
 
     testWidgets('savings reads zero when the goals hold it all', (
@@ -9291,7 +9513,142 @@ void main() {
       expect(find.textContaining('₱1,000 saved'), findsOneWidget);
     });
 
-    testWidgets('editing savings keeps goal-assigned money backed', (
+    testWidgets('closing savings sends its money back where it came from', (
+      tester,
+    ) async {
+      await pumpSetAside(
+        tester,
+        wallets: [
+          holding('s', 2000, WalletPurpose.savings),
+          Wallet(
+            id: 'bdo',
+            name: 'BDO',
+            type: WalletType.bank,
+            balance: 100,
+            startingBalance: 100,
+            receivesIncome: false,
+            archived: false,
+            sortOrder: 1,
+          ),
+        ],
+        transactions: [
+          AppTransaction(
+            id: 'in',
+            type: TransactionType.transfer,
+            amount: 2000,
+            label: 'Transfer',
+            date: DateTime(2026, 9, 1),
+            walletId: 'bdo',
+            toWalletId: 's',
+          ),
+        ],
+      );
+
+      await tester.tap(find.byKey(const Key('delete-savings-s')));
+      await tester.pumpAndSettle();
+
+      // No From or Where to: it says where each peso goes back to.
+      expect(find.text('₱2,000 back to BDO'), findsOneWidget);
+      expect(find.text('Which bank or e-wallet gets it?'), findsNothing);
+      // Real money from a wallet can't be called a mistake.
+      expect(find.text('Entered by mistake'), findsNothing);
+    });
+
+    testWidgets('a time deposit past its end date is claimed instead', (
+      tester,
+    ) async {
+      await pumpSetAside(
+        tester,
+        wallets: [
+          Wallet(
+            id: 'td',
+            name: 'BPI Time Deposit',
+            type: WalletType.other,
+            balance: 50000,
+            startingBalance: 0,
+            receivesIncome: false,
+            archived: false,
+            sortOrder: 0,
+            purpose: WalletPurpose.savings,
+            savingsKind: SavingsKind.timeDeposit.name,
+            depositStartDate: DateTime(2025, 1, 1),
+            maturityDate: DateTime(2026, 1, 1),
+            principal: 50000,
+          ),
+        ],
+      );
+
+      await tester.tap(find.byKey(const Key('delete-savings-td')));
+      await tester.pumpAndSettle();
+      // The bank's own Claim or Renew, with what it actually paid.
+      expect(
+        find.text('BPI Time Deposit is ready to take out'),
+        findsOneWidget,
+      );
+      expect(find.text('Close early'), findsNothing);
+    });
+
+    testWidgets('a time deposit still locked is closed early', (tester) async {
+      await pumpSetAside(
+        tester,
+        wallets: [
+          Wallet(
+            id: 'td',
+            name: 'BPI Time Deposit',
+            type: WalletType.other,
+            balance: 50000,
+            startingBalance: 0,
+            receivesIncome: false,
+            archived: false,
+            sortOrder: 0,
+            purpose: WalletPurpose.savings,
+            savingsKind: SavingsKind.timeDeposit.name,
+            depositStartDate: DateTime(2026, 1, 1),
+            maturityDate: DateTime(2030, 1, 1),
+            principal: 50000,
+          ),
+          Wallet(
+            id: 'bdo',
+            name: 'BDO',
+            type: WalletType.bank,
+            balance: 100,
+            startingBalance: 100,
+            receivesIncome: false,
+            archived: false,
+            sortOrder: 1,
+          ),
+        ],
+        transactions: [
+          AppTransaction(
+            id: 'in',
+            type: TransactionType.transfer,
+            amount: 50000,
+            label: 'Transfer',
+            date: DateTime(2026, 1, 1),
+            walletId: 'bdo',
+            toWalletId: 'td',
+          ),
+        ],
+      );
+
+      await tester.tap(find.byKey(const Key('delete-savings-td')));
+      await tester.pumpAndSettle();
+      expect(find.text('Close early'), findsOneWidget);
+      expect(find.text('How much did the bank give back?'), findsOneWidget);
+      expect(find.text('₱50,000 back to BDO'), findsOneWidget);
+
+      // Less came back: the difference is a penalty, and only what came
+      // back goes to the wallet.
+      await tester.enterText(find.byKey(const Key('close-received')), '49500');
+      await tester.pump();
+      expect(
+        find.textContaining('₱500 is recorded as a penalty for closing early'),
+        findsOneWidget,
+      );
+      expect(find.text('₱49,500 back to BDO'), findsOneWidget);
+    });
+
+    testWidgets('savings holding goal money is not deleted before it moves', (
       tester,
     ) async {
       await pumpSetAside(
@@ -9310,22 +9667,15 @@ void main() {
         ],
       );
 
-      // The blue pencil on the record's card opens it.
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const Key('set-aside-record-s')),
-          matching: find.byIcon(Icons.edit_outlined),
-        ),
-      );
+      await tester.tap(find.byKey(const Key('delete-savings-s')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('set-aside-balance')), '0');
-      await tester.tap(find.byKey(const Key('set-aside-save')));
-      await tester.pump();
 
+      expect(find.text('Move the goal money first'), findsOneWidget);
       expect(
-        find.textContaining('₱2,500 is already assigned to goals'),
+        find.textContaining('₱2,500 in Savings is set aside for goals'),
         findsOneWidget,
       );
+      expect(find.text('Back to my wallets'), findsNothing);
     });
 
     testWidgets('only savings: no bills money, no switch to it', (

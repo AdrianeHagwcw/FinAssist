@@ -224,15 +224,11 @@ class _TransferSheetState extends State<TransferSheet>
       wallet?.isSetAside == true &&
       wallet?.savingsType == SavingsKind.savingsDeposit;
 
-  double _interestFor(Wallet wallet, List<AppTransaction>? transactions) {
-    if (!_usesCalculatedInterest(wallet) || transactions == null) return 0;
-    final unrecorded = wallet.estimatedUnrecordedSavingsDepositInterest(
-      transactions: transactions,
-    );
-    if (unrecorded == null || !unrecorded.isFinite || unrecorded < 0) return 0;
-    // What reaches the account, after the 20% tax the bank withholds.
-    return afterTax(unrecorded);
-  }
+  // What reaches the account, after the 20% tax the bank withholds.
+  double _interestFor(Wallet wallet, List<AppTransaction>? transactions) =>
+      !_usesCalculatedInterest(wallet) || transactions == null
+      ? 0
+      : wallet.unrecordedInterestAfterTax(transactions: transactions);
 
   /// The same interest before the tax, for showing what was withheld.
   double _grossInterestFor(Wallet wallet, List<AppTransaction>? transactions) {

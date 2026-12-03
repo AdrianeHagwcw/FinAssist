@@ -157,6 +157,7 @@ class TransactionFilter {
         moneyOut += transaction.amount;
       case TransactionType.transfer:
       case TransactionType.goal:
+      case TransactionType.savings:
         break;
     }
   }
@@ -181,6 +182,7 @@ class TransactionFilter {
         moneyOut += transaction.amount;
       case TransactionType.transfer:
       case TransactionType.goal:
+      case TransactionType.savings:
         break;
     }
   }

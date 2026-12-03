@@ -90,7 +90,7 @@ const List<({String title, List<_Faq> faqs})> _sections = [
       (
         question: 'Can I use FinAssist offline?',
         answer:
-            'Yes. FinAssist opens without internet and shows what is saved on this phone. You can add income, expenses and transfers, and scan receipts. Voice Entry works offline only in a language your phone has downloaded for offline use. New entries stay on the phone and upload when you are back online; a line on Home says how far they have got. AI answers in the chat need internet. Connect before signing out or changing phones so your latest changes reach your account.',
+            'Yes. FinAssist opens without internet and shows what is saved on this phone. You can add income, expenses and transfers, and scan receipts. Voice Entry works offline in English only, if your phone has English (US) downloaded for offline use. New entries stay on the phone and upload when you are back online; a line on Home says how far they have got. AI answers in the chat need internet. Connect before signing out or changing phones so your latest changes reach your account.',
       ),
       (
         question: 'How do I save a copy or delete my account?',

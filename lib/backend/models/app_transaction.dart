@@ -12,7 +12,12 @@ enum TransactionType {
   /// Money claimed for a goal, or released from one. The money never moves:
   /// it stays in the wallet it was in, so nothing is earned, spent, or
   /// transferred. The row exists so Transactions can say what happened.
-  goal('Goal');
+  goal('Goal'),
+
+  /// Savings recorded as already at the bank, or removed as a mistake. No
+  /// money moves between wallets and nothing is earned or spent. The row
+  /// exists so Transactions shows what happened to the savings.
+  savings('Savings');
 
   const TransactionType(this.label);
 
@@ -26,6 +31,7 @@ enum TransactionType {
     TransactionType.expense => 'Outflow',
     TransactionType.transfer => 'Transfer',
     TransactionType.goal => 'Goal',
+    TransactionType.savings => 'Savings',
   };
 
   /// Reads a stored type name, falling back to [expense] for unknown values.
@@ -63,6 +69,12 @@ const String goalDepositLabel = 'Goal Deposit';
 /// What taking money back out of a goal reads as, including when the goal is
 /// cancelled and everything it held is released.
 const String goalWithdrawalLabel = 'Goal Withdrawal';
+
+/// What savings recorded as already at the bank read as: no wallet gave it.
+const String savingsAddedLabel = 'Savings Added';
+
+/// What savings deleted as a mistake read as: its money went to no wallet.
+const String savingsRemovedLabel = 'Savings Removed';
 
 /// One entry in `users/{uid}/transactions`: an expense, an income, or a
 /// transfer between two wallets.
@@ -190,6 +202,9 @@ class AppTransaction {
 
   bool get isGoalMovement => type == TransactionType.goal;
 
+  /// Savings added as already there, or removed: a record, not a movement.
+  bool get isSavingsRecord => type == TransactionType.savings;
+
   /// Money let go from a goal, rather than set aside for it.
   bool get isGoalWithdrawal => isGoalMovement && label == goalWithdrawalLabel;
 
@@ -230,7 +245,9 @@ class AppTransaction {
 
   bool get isInternalTransfer =>
       internalTransfer ??
-      (type == TransactionType.transfer || type == TransactionType.goal);
+      (type == TransactionType.transfer ||
+          type == TransactionType.goal ||
+          type == TransactionType.savings);
 
   /// What a list calls this transaction: what it paid, rather than the
   /// category it is grouped under.
@@ -256,9 +273,9 @@ class AppTransaction {
     if (walletId == null) return 0;
     return switch (type) {
       TransactionType.income => amount,
-      // A goal claims or releases money already in the wallet. No peso
-      // arrives or leaves, so the balance does not move.
-      TransactionType.goal => 0,
+      // A goal claims or releases money already in the wallet, and a savings
+      // row only records what was there. No peso arrives or leaves.
+      TransactionType.goal || TransactionType.savings => 0,
       _ => -amount,
     };
   }

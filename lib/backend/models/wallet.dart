@@ -209,6 +209,70 @@ double afterTax(double gross) =>
 double taxWithheldOn(double received) =>
     roundToCentavo(received / (1 - interestTaxRate) - received);
 
+/// Where the money in [savings] goes back to when it is deleted, [total]
+/// pesos in all. Each wallet gets what it put in, less what already came
+/// back to it, the earliest first. Anything more, such as interest or money
+/// that was there from the start, goes to the wallet that put in the most.
+/// Only everyday wallets still in use get money back. Empty when none of
+/// them ever put money in, so the user has to say where it goes.
+Map<String, double> savingsReturns({
+  required Wallet savings,
+  required double total,
+  required Iterable<AppTransaction> transactions,
+  required Iterable<Wallet> wallets,
+}) {
+  final live = {
+    for (final wallet in wallets)
+      if (!wallet.archived && !wallet.isSetAside) wallet.id,
+  };
+  final moves =
+      transactions
+          .where((t) => t.type == TransactionType.transfer && !t.isLegacy)
+          .toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+  final given = <String, double>{};
+  for (final t in moves) {
+    if (t.toWalletId == savings.id && t.walletId != null) {
+      given[t.walletId!] = (given[t.walletId!] ?? 0) + t.amount;
+    } else if (t.walletId == savings.id && t.toWalletId != null) {
+      given[t.toWalletId!] = (given[t.toWalletId!] ?? 0) - t.amount;
+    }
+  }
+  final givers = [
+    for (final entry in given.entries)
+      if (live.contains(entry.key) && entry.value > 0.005) entry,
+  ];
+  var left = roundToCentavo(total);
+  if (givers.isEmpty || left <= 0.005) return const {};
+
+  final back = <String, double>{};
+  for (final giver in givers) {
+    if (left <= 0.005) break;
+    final share = roundToCentavo(giver.value < left ? giver.value : left);
+    back[giver.key] = share;
+    left = roundToCentavo(left - share);
+  }
+  if (left > 0.005) {
+    final most = givers.reduce((a, b) => b.value > a.value ? b : a).key;
+    back[most] = roundToCentavo((back[most] ?? 0) + left);
+  }
+  return back;
+}
+
+/// Whether money ever moved between [savings] and a wallet, either way. A
+/// record whose money never touched a wallet may be one entered by mistake;
+/// any other holds real money that came from or went to a wallet.
+bool savingsTouchedWallets(
+  Wallet savings,
+  Iterable<AppTransaction> transactions,
+) => transactions.any(
+  (t) =>
+      t.type == TransactionType.transfer &&
+      !t.isLegacy &&
+      ((t.walletId == savings.id && t.toWalletId != null) ||
+          (t.toWalletId == savings.id && t.walletId != null)),
+);
+
 bool isEWalletType(WalletType type) =>
     type == WalletType.gcash ||
     type == WalletType.maya ||
@@ -725,6 +789,23 @@ class Wallet {
     if (alreadyRecorded == null) return total;
     final unrecorded = total - alreadyRecorded;
     return unrecorded > 0 ? unrecorded : 0.0;
+  }
+
+  /// The interest earned since it was last written down, as it reaches the
+  /// account: after the bank's 20% tax. What a transfer or closing adds to
+  /// a savings deposit. Zero when there is none.
+  double unrecordedInterestAfterTax({
+    required Iterable<AppTransaction> transactions,
+    DateTime? asOf,
+  }) {
+    final unrecorded = estimatedUnrecordedSavingsDepositInterest(
+      transactions: transactions,
+      asOf: asOf,
+    );
+    if (unrecorded == null || !unrecorded.isFinite || unrecorded <= 0) {
+      return 0;
+    }
+    return afterTax(unrecorded);
   }
 
   String get iconAsset => purpose.iconAsset ?? type.iconAsset;

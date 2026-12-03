@@ -7,6 +7,7 @@ import '../models/wallet.dart';
 import 'bill_service.dart';
 import 'firestore_write.dart';
 import 'goal_service.dart';
+import 'wallet_service.dart';
 import '../utils/money_format.dart';
 import '../utils/text_limits.dart';
 import '../utils/ph_time.dart';
@@ -360,6 +361,14 @@ class UserProfileService {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      // Already at the bank when set up: Transactions says it was added.
+      WalletService.addSavingsRecordToBatch(
+        batch,
+        walletId: reference.id,
+        name: savings.name,
+        amount: savings.balance,
+        added: true,
+      );
     }
 
     final goalsCollection = profileReference.collection('goals');

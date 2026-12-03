@@ -1307,7 +1307,7 @@ class _FinancialSetupScreenState extends State<FinancialSetupScreen>
       builder: (_) => const _OnboardingSavingsSheet(),
     );
     if (account == null || !mounted) return;
-    final name = uniqueName(account.kind.label, [
+    final name = uniqueName(account.name, [
       for (final saved in _onboardingSavingsAccounts) saved.name,
     ], maxLength: maxItemNameLength);
     setState(
@@ -2761,6 +2761,10 @@ class _OnboardingSavingsSheetState extends State<_OnboardingSavingsSheet>
   late DateTime? _depositStartDate = widget.existing?.depositStartDate;
   late DateTime? _maturityDate = widget.existing?.maturityDate;
 
+  /// The bank a new record is in, which names it.
+  String? _bank;
+  final _otherBankController = TextEditingController();
+
   /// Ticked once the time deposit lock warning has been read.
   bool _acknowledged = false;
 
@@ -2783,13 +2787,31 @@ class _OnboardingSavingsSheetState extends State<_OnboardingSavingsSheet>
       ? 'Choose an end date after the start date.'
       : null;
 
+  String? get _bankError =>
+      triedToSave && !_isEditing && _bank == null ? 'Choose the bank.' : null;
+
+  String? get _otherBankError =>
+      triedToSave &&
+          !_isEditing &&
+          _bank == 'Other bank' &&
+          chosenSavingsBank(_bank, _otherBankController.text) == null
+      ? 'Enter the bank name.'
+      : null;
+
   bool get _isEditing => widget.existing != null;
   bool get _needsRateAndStart => _kind.isInterestBearing;
+
+  @override
+  void initState() {
+    super.initState();
+    recheckWhenChanged(_otherBankController);
+  }
 
   @override
   void dispose() {
     _balanceController.dispose();
     _rateController.dispose();
+    _otherBankController.dispose();
     super.dispose();
   }
 
@@ -2847,12 +2869,21 @@ class _OnboardingSavingsSheetState extends State<_OnboardingSavingsSheet>
     // Every problem shows at once, not one per tap.
     if (_lockedTimeDeposit) return;
     final fieldsOk = checkForm(_formKey);
-    if (!fieldsOk || _startError != null || _endError != null) return;
+    if (!fieldsOk ||
+        _startError != null ||
+        _endError != null ||
+        _bankError != null ||
+        _otherBankError != null) {
+      return;
+    }
+    final bank = chosenSavingsBank(_bank, _otherBankController.text);
 
     Navigator.pop(
       context,
       OnboardingSavingsAccount(
-        name: widget.existing?.name ?? _kind.label,
+        name:
+            widget.existing?.name ??
+            (bank == null ? _kind.label : savingsRecordName(bank, _kind)),
         kind: _kind,
         balance: _parseBalance(_balanceController.text)!,
         annualInterestRatePercent: _needsRateAndStart
@@ -2934,6 +2965,14 @@ class _OnboardingSavingsSheetState extends State<_OnboardingSavingsSheet>
                 }),
                 onLearnMore: _explain,
               ),
+              if (!_isEditing)
+                SavingsBankField(
+                  bank: _bank,
+                  otherBank: _otherBankController,
+                  onChanged: (bank) => setState(() => _bank = bank),
+                  bankError: _bankError,
+                  otherBankError: _otherBankError,
+                ),
               const FieldLabel('Current balance'),
               TextFormField(
                 key: const Key('onboarding-savings-balance'),

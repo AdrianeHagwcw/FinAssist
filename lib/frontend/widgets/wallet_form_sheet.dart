@@ -10,43 +10,6 @@ import '../../backend/utils/text_limits.dart';
 import 'check_after_save.dart';
 import 'savings_form_parts.dart';
 
-const _philippineBanks = [
-  'Asia United Bank (AUB)',
-  'BDO Unibank',
-  'Bank of Commerce',
-  'Bank of the Philippine Islands (BPI)',
-  'China Banking Corporation (China Bank)',
-  'China Bank Savings',
-  'Development Bank of the Philippines (DBP)',
-  'EastWest Bank',
-  'GoTyme Bank',
-  'HSBC Philippines',
-  'Land Bank of the Philippines',
-  'Maybank Philippines',
-  'Metrobank',
-  'Maya Bank',
-  'Philippine Bank of Communications (PBCOM)',
-  'Philippine National Bank (PNB)',
-  'Philippine Savings Bank (PSBank)',
-  'Philippine Trust Company (Philtrust)',
-  'Philippine Veterans Bank',
-  'Rizal Commercial Banking Corporation (RCBC)',
-  'Security Bank',
-  'Standard Chartered Bank Philippines',
-  'Sterling Bank of Asia',
-  'UnionBank of the Philippines',
-  'CIMB Bank Philippines',
-  'Netbank',
-  'Overseas Filipino Bank',
-  'SeaBank Philippines',
-  'MariBank',
-  'Tonik Digital Bank',
-  'UNO Digital Bank',
-  'UnionDigital Bank',
-  'OwnBank',
-  'Other bank',
-];
-
 const _philippineEWallets = [
   'GCash',
   'Maya',
@@ -92,7 +55,7 @@ String? _listedName(String name, List<String> options) {
   if (listed(_philippineEWallets) case final name?) {
     return (type: WalletType.ewallet, name: name);
   }
-  if (listed(_philippineBanks) case final name?) {
+  if (listed(philippineBanks) case final name?) {
     return (type: WalletType.bank, name: name);
   }
   if (RegExp('bank|bangko').hasMatch(heard)) {
@@ -209,7 +172,7 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
     if (_originalType != WalletType.bank) return null;
     final name = _originalName.trim();
     if (name.isEmpty) return null;
-    return _listedName(name, _philippineBanks) ?? 'Other bank';
+    return _listedName(name, philippineBanks) ?? 'Other bank';
   }
 
   String? _initialEWalletSelection() {
@@ -261,7 +224,7 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
       WalletType.bank =>
         _selectedBank == 'Other bank'
             ? name
-            : picked(_selectedBank!, _philippineBanks),
+            : picked(_selectedBank!, philippineBanks),
       WalletType.ewallet =>
         _selectedEWallet == 'Other E-Wallet'
             ? name
@@ -464,7 +427,7 @@ class _WalletFormSheetState extends State<WalletFormSheet> with CheckAfterSave {
                     items: [
                       for (final provider
                           in _type == WalletType.bank
-                              ? _philippineBanks
+                              ? philippineBanks
                               : _philippineEWallets)
                         DropdownMenuItem(
                           value: provider,

@@ -180,9 +180,17 @@ class WalletService {
 
   // ---------------------------------------------------------------- wallets
 
+  /// Stands for the wallet [addWallet] is creating, which has no id yet, as
+  /// the one paying the service charge on the money moved into it.
+  static const newWalletId = 'new';
+
   /// Adds a wallet and returns its id, which is available immediately even
   /// while offline. Pass [currentWallets] when the caller already has the live
   /// list, to place the new wallet at the end without another read.
+  ///
+  /// A [serviceCharge] on the money moved in from [fundedFrom] is paid by
+  /// [serviceChargeFrom]: one of those wallets, or [newWalletId] for the new
+  /// one. It is that wallet's own Service Charge expense.
   static Future<String> addWallet({
     required WalletType type,
     required String name,
@@ -197,6 +205,8 @@ class WalletService {
     DateTime? depositStartDate,
     InterestPayout? interestPayout,
     Map<String, double> fundedFrom = const {},
+    double serviceCharge = 0,
+    String? serviceChargeFrom,
   }) async {
     if (annualInterestRatePercent != null &&
         !isValidAnnualInterestRatePercent(annualInterestRatePercent)) {
@@ -276,20 +286,38 @@ class WalletService {
         if (!rule.allowed) throw ArgumentError(rule.reason);
       }
     }
+    if (serviceCharge != 0) {
+      final payer = serviceChargeFrom;
+      final moved = fundingSources[payer] ?? 0;
+      final payerWallet = wallets.where((w) => w.id == payer).firstOrNull;
+      // One wallet in this move pays it: one giving, or the new one, which
+      // must hold enough and, as a time deposit, holds only what was placed.
+      final fits = fundingSources.isEmpty
+          ? false
+          : payer == newWalletId
+          ? !isTimeDeposit && serviceCharge <= placed + 0.005
+          : moved > 0 &&
+                payerWallet != null &&
+                moved + serviceCharge <= payerWallet.balance + 0.005;
+      if (!serviceCharge.isFinite || serviceCharge < 0 || !fits) {
+        throw ArgumentError('Choose a wallet in this move that can pay it.');
+      }
+    }
 
+    // A repeated name gets the next number: "Cash", then "Cash 2".
+    final savedName = uniqueName(
+      trimmedName.isEmpty ? type.label : trimmedName,
+      [
+        for (final wallet in wallets)
+          if (!wallet.archived) wallet.name,
+      ],
+      maxLength: purpose == WalletPurpose.spending
+          ? maxSavedWalletNameLength
+          : maxItemNameLength,
+    );
     final batch = _firestore.batch()
       ..set(reference, {
-        // A repeated name gets the next number: "Cash", then "Cash 2".
-        'name': uniqueName(
-          trimmedName.isEmpty ? type.label : trimmedName,
-          [
-            for (final wallet in wallets)
-              if (!wallet.archived) wallet.name,
-          ],
-          maxLength: purpose == WalletPurpose.spending
-              ? maxSavedWalletNameLength
-              : maxItemNameLength,
-        ),
+        'name': savedName,
         'type': type.name,
         // Money moved in from other wallets arrives by the transfers below,
         // so the record starts empty and they fill it.
@@ -322,6 +350,18 @@ class WalletService {
     // A second wallet can't quietly take over as the income wallet.
     if (receivesIncome) {
       _addIncomeWalletUpdates(batch, wallets, reference.id);
+    }
+
+    // Savings already at the bank: no wallet gave it, so Transactions gets
+    // a row saying it was added.
+    if (purpose == WalletPurpose.savings && fundingSources.isEmpty) {
+      addSavingsRecordToBatch(
+        batch,
+        walletId: reference.id,
+        name: savedName,
+        amount: placed,
+        added: true,
+      );
     }
 
     // Money moved in from the user's wallets, as when savings are opened
@@ -366,6 +406,17 @@ class WalletService {
           collectDeltasInto: deltas,
         );
       });
+      if (serviceCharge > 0) {
+        addServiceChargeToBatch(
+          batch,
+          walletId: serviceChargeFrom == newWalletId
+              ? reference.id
+              : serviceChargeFrom!,
+          amount: serviceCharge,
+          note: 'For a transfer',
+          collectDeltasInto: deltas,
+        );
+      }
       _applyDeltas(batch, deltas);
     }
 
@@ -941,13 +992,13 @@ class WalletService {
     final taken = ((amount + (charges[wallet.id] ?? 0)) * 100).round() / 100;
     final recordedBalance = (wallet.balance * 100).round() / 100;
 
-    // The simple-interest estimate is the amount recorded. Do not apply a
-    // separate tax adjustment to it here.
-    final accrued = wallet.estimatedUnrecordedSavingsDepositInterest(
+    // What reaches the account: the simple interest less the 20% the bank
+    // withholds, the same figure the Transfer sheet shows. The row notes
+    // the tax on its own.
+    final interest = wallet.unrecordedInterestAfterTax(
       transactions: transactions,
       asOf: when,
     );
-    final interest = accrued == null ? 0.0 : (accrued * 100).round() / 100;
 
     if (taken > recordedBalance + interest + 0.005) {
       throw ArgumentError.value(
@@ -1091,38 +1142,6 @@ class WalletService {
 
     commitFirestoreWrite(batch.commit(), 'record ${type.name}');
     return transactionId;
-  }
-
-  /// Fixes a balance the user declared wrongly, such as a typo at sign up.
-  ///
-  /// The money never existed, so this is neither income nor spending. The
-  /// starting figure and the balance both move by the difference, which
-  /// leaves reports untouched.
-  static void correctDeclaredBalance({
-    required Wallet wallet,
-    required double recorded,
-  }) {
-    if (!recorded.isFinite || recorded < 0) {
-      throw ArgumentError.value(recorded, 'recorded', 'Cannot be negative.');
-    }
-    if (wallet.isTimeDeposit &&
-        ((recorded - wallet.balance) * 100).round() != 0) {
-      throw ArgumentError('A time deposit balance is locked after opening.');
-    }
-    // Rounded to centavos, so a long decimal cannot leave a stray fraction.
-    final delta = ((recorded - wallet.balance) * 100).round() / 100;
-    final fields = <String, dynamic>{
-      'balanceRecorded': true,
-      'updatedAt': FieldValue.serverTimestamp(),
-    };
-    if (delta != 0) {
-      fields['balance'] = FieldValue.increment(delta);
-      fields['startingBalance'] = FieldValue.increment(delta);
-    }
-    commitFirestoreWrite(
-      _walletsCollection.doc(wallet.id).set(fields, SetOptions(merge: true)),
-      'correct declared balance',
-    );
   }
 
   /// Records what the user did with a matured time deposit or government
@@ -2401,6 +2420,147 @@ class WalletService {
       goalId: goalId,
       internalTransfer: true,
     );
+  }
+
+  /// Records in [batch] savings that no wallet gave or got: added as already
+  /// at the bank, or removed as entered by mistake. Nothing moves, and it is
+  /// neither money in nor out; the row shows it in Transactions.
+  static void addSavingsRecordToBatch(
+    WriteBatch batch, {
+    required String walletId,
+    required String name,
+    required double amount,
+    required bool added,
+  }) {
+    if (!amount.isFinite || amount <= 0) return;
+    addTransactionToBatch(
+      batch,
+      type: TransactionType.savings,
+      amount: amount,
+      label: added ? savingsAddedLabel : savingsRemovedLabel,
+      walletId: walletId,
+      note: name,
+      internalTransfer: true,
+    );
+  }
+
+  /// Removes a savings record whose money goes to no wallet, as one entered
+  /// by mistake. Its past transactions stay, and a row says it was removed.
+  static void removeSavings(Wallet wallet) {
+    final batch = _firestore.batch()
+      ..set(_walletsCollection.doc(wallet.id), {
+        'archived': true,
+        'receivesIncome': false,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    addSavingsRecordToBatch(
+      batch,
+      walletId: wallet.id,
+      name: wallet.name,
+      amount: wallet.balance,
+      added: false,
+    );
+    commitFirestoreWrite(batch.commit(), 'remove savings');
+  }
+
+  /// Deletes [wallet], a savings record, sending its money back to the
+  /// wallets in [to], each a transfer in Transactions. A savings deposit's
+  /// interest is written down first, as on any transfer out of it.
+  static void returnSavings({
+    required Wallet wallet,
+    required Map<String, double> to,
+    required Iterable<AppTransaction> transactions,
+    required List<Wallet> wallets,
+  }) {
+    if (wallet.savingsType == SavingsKind.savingsDeposit) {
+      recordSavingsDepositTransfer(
+        wallet: wallet,
+        to: to,
+        transactions: transactions,
+      );
+    } else {
+      recordTransfers(fromWalletId: wallet.id, to: to, wallets: wallets);
+    }
+    archiveWallet(wallet.id);
+  }
+
+  /// Closes a time deposit before its end date. [received] is what the
+  /// bank gave back: more than was placed is interest income, less is a
+  /// penalty for closing early, a Service Charge expense. Lost interest is
+  /// not recorded; it was never earned. What came back goes to the wallets
+  /// in [to] as transfers and the deposit is closed, all in one write. Its
+  /// history stays.
+  static void closeTimeDepositEarly({
+    required Wallet wallet,
+    required double received,
+    required Map<String, double> to,
+  }) {
+    if (!wallet.isTimeDeposit) {
+      throw ArgumentError.value(wallet.id, 'wallet', 'Not a time deposit.');
+    }
+    final got = received.isFinite ? roundToCentavo(received) : 0.0;
+    if (got <= 0) {
+      throw ArgumentError.value(
+        received,
+        'received',
+        'Must be more than zero.',
+      );
+    }
+    final sent = roundToCentavo(
+      to.values.fold<double>(0, (total, amount) => total + amount),
+    );
+    if (to.containsKey(wallet.id) ||
+        to.values.any((amount) => !amount.isFinite || amount < 0) ||
+        (sent - got).abs() > 0.005) {
+      throw ArgumentError('What came back must all go to the wallets.');
+    }
+
+    final when = DateTime.now();
+    final batch = _firestore.batch();
+    final deltas = <String, double>{};
+    final difference = roundToCentavo(got - wallet.balance);
+    if (difference > 0.005) {
+      addTransactionToBatch(
+        batch,
+        type: TransactionType.income,
+        amount: difference,
+        label: interestIncomeLabel,
+        walletId: wallet.id,
+        note: 'Interest on ${wallet.name}, closed early',
+        date: when,
+        collectDeltasInto: deltas,
+      );
+    } else if (difference < -0.005) {
+      addServiceChargeToBatch(
+        batch,
+        walletId: wallet.id,
+        amount: -difference,
+        note: 'Penalty for closing early',
+        date: when,
+        collectDeltasInto: deltas,
+      );
+    }
+    for (final entry in to.entries) {
+      if (entry.value <= 0) continue;
+      addTransactionToBatch(
+        batch,
+        type: TransactionType.transfer,
+        amount: roundToCentavo(entry.value),
+        label: TransactionType.transfer.label,
+        walletId: wallet.id,
+        toWalletId: entry.key,
+        note: 'Closed early: ${wallet.name}',
+        date: when,
+        collectDeltasInto: deltas,
+      );
+    }
+    _applyDeltas(batch, deltas);
+    batch.set(_walletsCollection.doc(wallet.id), {
+      'archived': true,
+      'receivesIncome': false,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    commitFirestoreWrite(batch.commit(), 'close time deposit early');
   }
 
   /// Marks how much of a payment already made was interest. Only that one

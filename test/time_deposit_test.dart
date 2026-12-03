@@ -275,16 +275,6 @@ void main() {
   group('time deposit wallet actions stay locked', () {
     final matured = timeDeposit(matures: DateTime(2027, 3, 5));
 
-    test('balance correction cannot add or remove money', () {
-      expect(
-        () => WalletService.correctDeclaredBalance(
-          wallet: matured,
-          recorded: matured.balance + 1,
-        ),
-        throwsArgumentError,
-      );
-    });
-
     test('generic maturity settlement and rollover are refused', () {
       expect(
         () => WalletService.settleMatured(

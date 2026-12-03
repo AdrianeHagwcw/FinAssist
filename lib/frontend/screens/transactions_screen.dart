@@ -514,7 +514,7 @@ class _InOutStrip extends StatelessWidget {
               TransactionType.transfer => [
                 figure('Moved between your wallets', moved, colors.primaryText),
               ],
-              TransactionType.goal => [
+              TransactionType.goal || TransactionType.savings => [
                 Expanded(
                   child: Text(
                     'Money set aside for goals, or released from them. '

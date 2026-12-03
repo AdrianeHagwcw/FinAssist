@@ -20,6 +20,7 @@ class ItemCard extends StatelessWidget {
     this.onDelete,
     this.details = const [],
     this.deleteKey,
+    this.closes = false,
     super.key,
   });
 
@@ -35,6 +36,10 @@ class ItemCard extends StatelessWidget {
   final VoidCallback? onDelete;
   final List<Widget> details;
   final Key? deleteKey;
+
+  /// A real account is closed, never deleted: its history stays. The red
+  /// button then says Close.
+  final bool closes;
 
   @override
   Widget build(BuildContext context) {
@@ -88,10 +93,13 @@ class ItemCard extends StatelessWidget {
               if (onDelete != null)
                 IconButton(
                   key: deleteKey,
-                  tooltip: 'Delete $title',
+                  tooltip: '${closes ? 'Close' : 'Delete'} $title',
                   onPressed: onDelete,
                   color: dangerColorOn(context),
-                  icon: const Icon(Icons.delete_outline, size: 20),
+                  icon: Icon(
+                    closes ? Icons.cancel_outlined : Icons.delete_outline,
+                    size: 20,
+                  ),
                 ),
             ],
           ),
@@ -182,7 +190,9 @@ String savingsRecordSubtitle({
   required String name,
   required SavingsKind kind,
   required double balance,
-}) => name == kind.label
+}) =>
+    // "BPI Time Deposit" or "BPI Time Deposit 2" already says the kind.
+    RegExp('(^| )${kind.label}( \\d+)?\$').hasMatch(name)
     ? '${formatPeso(balance)} saved'
     : '${kind.label} · ${formatPeso(balance)} saved';
 

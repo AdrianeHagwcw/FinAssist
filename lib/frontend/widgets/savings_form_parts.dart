@@ -5,9 +5,49 @@ import '../theme/app_buttons.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../../backend/utils/date_format.dart';
+import '../../backend/utils/text_limits.dart';
 
 /// The pieces both Add Savings sheets are built from, setup's and the one on
 /// the Savings screen, so the two always look and read the same.
+
+/// The banks to pick from, for a bank wallet and for the bank a savings
+/// record is in.
+const philippineBanks = [
+  'Asia United Bank (AUB)',
+  'BDO Unibank',
+  'Bank of Commerce',
+  'Bank of the Philippine Islands (BPI)',
+  'China Banking Corporation (China Bank)',
+  'China Bank Savings',
+  'Development Bank of the Philippines (DBP)',
+  'EastWest Bank',
+  'GoTyme Bank',
+  'HSBC Philippines',
+  'Land Bank of the Philippines',
+  'Maybank Philippines',
+  'Metrobank',
+  'Maya Bank',
+  'Philippine Bank of Communications (PBCOM)',
+  'Philippine National Bank (PNB)',
+  'Philippine Savings Bank (PSBank)',
+  'Philippine Trust Company (Philtrust)',
+  'Philippine Veterans Bank',
+  'Rizal Commercial Banking Corporation (RCBC)',
+  'Security Bank',
+  'Standard Chartered Bank Philippines',
+  'Sterling Bank of Asia',
+  'UnionBank of the Philippines',
+  'CIMB Bank Philippines',
+  'Netbank',
+  'Overseas Filipino Bank',
+  'SeaBank Philippines',
+  'MariBank',
+  'Tonik Digital Bank',
+  'UNO Digital Bank',
+  'UnionDigital Bank',
+  'OwnBank',
+  'Other bank',
+];
 
 /// The kinds offered, in the order shown.
 const savingsKindChoices = [
@@ -308,6 +348,87 @@ class FieldLabel extends StatelessWidget {
   );
 }
 
+/// What a new savings record is called: its bank, short, and its kind, as
+/// "BPI Time Deposit" or "Land Bank Demand Deposit", so every list shows
+/// which bank holds it. A bank name too long for that is used alone.
+String savingsRecordName(String bank, SavingsKind kind) {
+  final short =
+      RegExp(r'\(([^)]+)\)\s*$').firstMatch(bank)?.group(1) ??
+      bank.replaceFirst(
+        RegExp(r'\s+(of the )?Philippines$', caseSensitive: false),
+        '',
+      );
+  final named = '$short ${kind.label}';
+  return named.length <= maxItemNameLength ? named : short;
+}
+
+/// Which bank a new savings record is in: the bank list, and a box for the
+/// name when it is not listed. [bank] is the one picked, or null.
+class SavingsBankField extends StatelessWidget {
+  const SavingsBankField({
+    required this.bank,
+    required this.otherBank,
+    required this.onChanged,
+    this.bankError,
+    this.otherBankError,
+    super.key,
+  });
+
+  final String? bank;
+
+  /// The name typed for "Other bank".
+  final TextEditingController otherBank;
+  final ValueChanged<String?> onChanged;
+  final String? bankError;
+  final String? otherBankError;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FieldLabel('Which bank is it in?'),
+        DropdownButtonFormField<String>(
+          key: const Key('savings-bank'),
+          initialValue: bank,
+          isExpanded: true,
+          decoration: outlinedFieldDecoration(
+            hint: 'Select a bank',
+            error: bankError,
+          ),
+          items: [
+            for (final name in philippineBanks)
+              DropdownMenuItem(value: name, child: Text(name)),
+          ],
+          onChanged: onChanged,
+        ),
+        if (bank == 'Other bank') ...[
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('savings-other-bank'),
+            controller: otherBank,
+            textCapitalization: TextCapitalization.words,
+            maxLength: maxWalletNameLength,
+            inputFormatters: const [SafeTextFormatter()],
+            decoration: outlinedFieldDecoration(
+              hint: 'Enter your bank name',
+              error: otherBankError,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The bank picked in a [SavingsBankField], with the name typed for "Other
+/// bank", or null while none is given.
+String? chosenSavingsBank(String? bank, String otherBank) {
+  if (bank != 'Other bank') return bank;
+  final typed = cleanText(otherBank);
+  return typed.isEmpty ? null : typed;
+}
+
 /// The three kinds as picture tiles, then one short line about the chosen
 /// kind only, and a link to read more about it when [onLearnMore] is given.
 class SavingsKindPicker extends StatelessWidget {
@@ -361,9 +482,9 @@ class SavingsKindPicker extends StatelessWidget {
           TextButton.icon(
             key: Key('explain-savings-${kind.name}'),
             onPressed: () => onLearnMore!(kind),
-            style: openTextStyle(context).copyWith(
-              padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-            ),
+            style: openTextStyle(
+              context,
+            ).copyWith(padding: const WidgetStatePropertyAll(EdgeInsets.zero)),
             // A bulb, as the app's tips use: there is something to learn.
             icon: Image.asset(
               'assets/icons/icons8-idea-96.png',

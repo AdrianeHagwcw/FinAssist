@@ -251,6 +251,7 @@ class SpendingForecast {
         expenses += transaction.amount;
       case TransactionType.transfer:
       case TransactionType.goal:
+      case TransactionType.savings:
         break;
     }
   }

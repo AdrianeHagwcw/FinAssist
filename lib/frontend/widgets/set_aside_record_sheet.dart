@@ -16,6 +16,7 @@ import 'check_after_save.dart';
 import 'goal_funding_picker.dart';
 import 'wallet_picker.dart';
 import 'savings_form_parts.dart';
+import 'service_charge_field.dart';
 
 /// Lets the user fix a savings or bills record they set up earlier: its name,
 /// and the balance they declared.
@@ -27,7 +28,6 @@ Future<bool?> showSetAsideRecordSheet(
   Wallet? wallet,
   List<Wallet> wallets = const [],
   SavingsKind? initialKind,
-  double minimumBalance = 0,
   void Function(String name, double recorded)? onSave,
   Stream<List<Goal>>? goals,
 }) {
@@ -43,7 +43,6 @@ Future<bool?> showSetAsideRecordSheet(
       wallet: wallet,
       wallets: wallets,
       initialKind: initialKind,
-      minimumBalance: minimumBalance,
       onSave: onSave,
       goals: goals,
     ),
@@ -55,7 +54,6 @@ class SetAsideRecordSheet extends StatefulWidget {
     this.wallet,
     this.wallets = const [],
     this.initialKind,
-    this.minimumBalance = 0,
     this.onSave,
     this.onMoveIn,
     this.goals,
@@ -72,15 +70,18 @@ class SetAsideRecordSheet extends StatefulWidget {
   /// The kind to open on, for a new record started from the savings guide.
   final SavingsKind? initialKind;
 
-  /// Money in this savings record already assigned to goals.
-  final double minimumBalance;
-
   /// Replaces the write. Used by tests.
   final void Function(String name, double recorded)? onSave;
 
   /// Replaces the write for new savings moved in from the user's wallets,
-  /// with the amount from each. Used by tests.
-  final void Function(String name, Map<String, double> from)? onMoveIn;
+  /// with the amount from each and the service charge, with the wallet that
+  /// pays it. Used by tests.
+  final void Function(
+    String name,
+    Map<String, double> from,
+    ({double amount, String? paidFrom}) charge,
+  )?
+  onMoveIn;
 
   /// Replaces the live goals, for what each wallet has free. Used by tests.
   final Stream<List<Goal>>? goals;
@@ -107,6 +108,47 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
   );
   late DateTime? _depositStartDate = widget.wallet?.depositStartDate;
   late DateTime? _maturityDate = widget.wallet?.maturityDate;
+
+  /// The bank a new record is in, which names it.
+  String? _bank;
+  final _otherBankController = TextEditingController();
+
+  /// What the bank charged for moving the money in, if anything, and the one
+  /// wallet in this move the user picked to pay it.
+  final _chargeController = TextEditingController();
+  final _chargeForm = GlobalKey<FormState>();
+  String? _feeWalletId;
+  double get _charge => ServiceChargeField.amountOf(_chargeController);
+
+  /// The wallets in this move, the only ones that can pay its charge: each
+  /// one giving, then the new savings, unless it is a time deposit, which
+  /// holds only what was placed.
+  List<Wallet> get _feeChoices => [
+    for (final wallet in widget.wallets)
+      if ((_from[wallet.id] ?? 0) > 0) wallet,
+    if (_kind != SavingsKind.timeDeposit)
+      Wallet(
+        id: WalletService.newWalletId,
+        name: _finalName(),
+        type: WalletType.other,
+        balance: _movingTotal,
+        startingBalance: 0,
+        receivesIncome: false,
+        archived: false,
+        sortOrder: 0,
+        purpose: WalletPurpose.savings,
+        savingsKind: _kind.name,
+      ),
+  ];
+
+  /// What [wallet] can pay the charge from once the money has moved: a
+  /// giving wallet's free money left after it gives, never goal money, or
+  /// what the new savings receives.
+  double _feeRoom(Wallet wallet) => wallet.id == WalletService.newWalletId
+      ? _movingTotal
+      : (goalFundingRoom(wallet, heldGoals) - (_from[wallet.id] ?? 0))
+            .clamp(0.0, double.infinity)
+            .toDouble();
 
   bool get _isNew => widget.wallet == null;
   bool get _existingTimeDeposit => widget.wallet?.isTimeDeposit ?? false;
@@ -141,7 +183,16 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
   /// What is wrong with each field as it stands, or null where it is right.
   /// Shown under its field once Save has been tapped, so each one goes as
   /// soon as its field is fixed.
-  ({String? name, String? balance, String? rate, String? start, String? end})
+  ({
+    String? name,
+    String? bank,
+    String? otherBank,
+    String? charge,
+    String? balance,
+    String? rate,
+    String? start,
+    String? end,
+  })
   get _problems {
     final text = _balanceController.text.trim().replaceAll(',', '');
     final recorded = double.tryParse(text);
@@ -163,6 +214,14 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
       // Only an existing record has to keep a name; a new one can be left to
       // the type.
       name: itemNameProblem(_finalName(), maxLength: maxItemNameLength),
+      bank: _isNew && _bank == null ? 'Choose the bank.' : null,
+      otherBank:
+          _isNew &&
+              _bank == 'Other bank' &&
+              chosenSavingsBank(_bank, _otherBankController.text) == null
+          ? 'Enter the bank name.'
+          : null,
+      charge: _chargeProblem,
       balance: _isMovingIn
           ? movingProblem
           : text.isEmpty
@@ -173,9 +232,6 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
           // once; it can't start empty and be filled later.
           : _isNew && _kind == SavingsKind.timeDeposit && recorded <= 0
           ? _timeDepositNeedsMoney
-          : recorded + 0.005 < widget.minimumBalance
-          ? 'At least ${formatPeso(widget.minimumBalance)} is already '
-                'assigned to goals. Reduce the goal contributions first.'
           : null,
       rate: _asksRate && !isValidAnnualInterestRatePercent(rate)
           ? 'Enter a rate from 0% to '
@@ -195,12 +251,32 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
     );
   }
 
+  /// What is wrong with the service charge's payer, or null.
+  String? get _chargeProblem {
+    final charge = _charge;
+    if (!_isMovingIn || charge <= 0) return null;
+    final payer = _feeChoices
+        .where((wallet) => wallet.id == _feeWalletId)
+        .firstOrNull;
+    if (payer == null) return 'Choose the wallet that pays the service charge.';
+    final room = _feeRoom(payer);
+    return charge > room + 0.005
+        ? '${payer.name} only has ${formatPeso(room)} free to pay the '
+              '${formatPeso(charge)} service charge.'
+        : null;
+  }
+
   @override
   void initState() {
     super.initState();
+    // Typing a charge brings up who pays it.
+    _chargeController.addListener(() {
+      if (mounted) setState(() {});
+    });
     recheckWhenChanged(_nameController);
     recheckWhenChanged(_balanceController);
     recheckWhenChanged(_rateController);
+    recheckWhenChanged(_otherBankController);
     // New savings records can be funded from the user's wallets.
     if (_asksSource) {
       watchGoals(
@@ -245,6 +321,8 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
     _nameController.dispose();
     _balanceController.dispose();
     _rateController.dispose();
+    _otherBankController.dispose();
+    _chargeController.dispose();
     super.dispose();
   }
 
@@ -295,14 +373,17 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
     }
   }
 
-  /// What the record ends up called. A blank name falls back to the type,
-  /// and a name already taken gets the next number so two records never read
-  /// the same.
+  /// What the record ends up called. A new one is named from its bank and
+  /// type, and a name already taken gets the next number so two records
+  /// never read the same.
   String _finalName() {
     final typed = cleanText(_nameController.text);
     if (!_isNew) return typed;
 
-    final fallback = _kind.label;
+    final bank = chosenSavingsBank(_bank, _otherBankController.text);
+    final fallback = bank == null
+        ? _kind.label
+        : savingsRecordName(bank, _kind);
     return uniqueName(typed.isEmpty ? fallback : typed, [
       for (final wallet in widget.wallets)
         if (!wallet.archived) wallet.name,
@@ -314,7 +395,12 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
     markTriedToSave();
     if (_lockedTimeDeposit) return;
     final problems = _problems;
-    if (problems.name != null ||
+    final chargeTyped = !_isMovingIn || _chargeForm.currentState!.validate();
+    if (!chargeTyped ||
+        problems.name != null ||
+        problems.bank != null ||
+        problems.otherBank != null ||
+        problems.charge != null ||
         problems.balance != null ||
         problems.rate != null ||
         problems.start != null ||
@@ -329,8 +415,10 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
         ? double.tryParse(_rateController.text.trim())
         : null;
 
+    final charge = _isMovingIn ? _charge : 0.0;
+    final paidFrom = charge > 0 ? _feeWalletId : null;
     if (_isMovingIn && widget.onMoveIn != null) {
-      widget.onMoveIn!(name, _from);
+      widget.onMoveIn!(name, _from, (amount: charge, paidFrom: paidFrom));
       Navigator.pop(context, true);
       return;
     }
@@ -347,6 +435,8 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
         startingBalance: amount,
         // Moved in now: the wallets it comes from give it, as transfers.
         fundedFrom: _isMovingIn ? _from : const {},
+        serviceCharge: charge,
+        serviceChargeFrom: paidFrom,
         currentWallets: widget.wallets,
         purpose: WalletPurpose.savings,
         savingsKind: _kind.name,
@@ -359,7 +449,6 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
       if (name != wallet.name) {
         WalletService.updateWallet(walletId: wallet.id, name: name);
       }
-      WalletService.correctDeclaredBalance(wallet: wallet, recorded: amount);
       if (_canEditSavingsMetadata) {
         WalletService.updateWallet(
           walletId: wallet.id,
@@ -437,6 +526,14 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
                   onChanged: _chooseKind,
                   onLearnMore: _explain,
                 ),
+              if (_isNew)
+                SavingsBankField(
+                  bank: _bank,
+                  otherBank: _otherBankController,
+                  onChanged: (bank) => setState(() => _bank = bank),
+                  bankError: problems?.bank,
+                  otherBankError: problems?.otherBank,
+                ),
               if (!_isNew) ...[
                 const FieldLabel('Name'),
                 TextField(
@@ -446,7 +543,7 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
                   maxLength: maxItemNameLength,
                   inputFormatters: const [SafeTextFormatter()],
                   decoration: outlinedFieldDecoration(
-                    hint: 'e.g. ${_kind.label}',
+                    hint: 'e.g. ${savingsRecordName('BDO Unibank', _kind)}',
                     error: problems?.name,
                   ),
                 ),
@@ -486,6 +583,33 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
                   purpose: SplitPurpose.giving,
                   onChanged: (amounts) => setState(() => _from = amounts),
                 ),
+                const SizedBox(height: 16),
+                Form(
+                  key: _chargeForm,
+                  autovalidateMode: checkMode,
+                  child: ServiceChargeField(controller: _chargeController),
+                ),
+                // The user picks the one wallet in this move that pays it,
+                // by name: nothing is taken on its own.
+                if (_charge > 0) ...[
+                  const SizedBox(height: 16),
+                  WalletPicker(
+                    key: const ValueKey('savings-fee-from'),
+                    wallets: _feeChoices,
+                    selectedId: _feeWalletId,
+                    label: 'Service charge paid from',
+                    allowed: WalletPurpose.values.toSet(),
+                    displayBalances: {
+                      for (final wallet in _feeChoices)
+                        wallet.id: _feeRoom(wallet),
+                    },
+                    helper:
+                        'Only the wallets in this move. It comes out of their '
+                        'spendable money, never goal money.',
+                    errorText: problems?.charge,
+                    onChanged: (id) => setState(() => _feeWalletId = id),
+                  ),
+                ],
                 if (problems?.balance != null) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -501,7 +625,9 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
                 TextField(
                   key: const Key('set-aside-balance'),
                   controller: _balanceController,
-                  readOnly: widget.wallet?.isTimeDeposit ?? false,
+                  // Once saved, money only comes in or goes out with a
+                  // transfer, so every change shows in Transactions.
+                  readOnly: !_isNew,
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
@@ -516,11 +642,7 @@ class _SetAsideRecordSheetState extends State<SetAsideRecordSheet>
                         : _isNew
                         ? "Check your bank app or passbook. Enter 0 if it's "
                               'empty.'
-                        : widget.minimumBalance > 0
-                        ? 'At least ${formatPeso(widget.minimumBalance)} is '
-                              'assigned to goals, so it cannot go below that.'
-                        : 'Changing this only fixes a figure you typed. It is '
-                              'not money coming in or going out.',
+                        : 'To add or take out money, use Transfer.',
                   ),
                 ),
               ],

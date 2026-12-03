@@ -61,6 +61,7 @@ List<MonthFlow> monthFlows(
         moneyOut.putIfAbsent(monthOf(t.date), () => []).add(t);
       case TransactionType.transfer:
       case TransactionType.goal:
+      case TransactionType.savings:
         break;
     }
   }

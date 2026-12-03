@@ -47,6 +47,55 @@ void main() {
       });
     });
 
+    test('a number the phone wrote in two parts is one amount', () {
+      const said = {
+        '100 50': '150',
+        'lunch 100 50 pesos': 'lunch 150 pesos',
+        '1000 500': '1500',
+        '2,000 300 50': '2350',
+        '100 and 5': '105',
+        'one hundred 50': '150',
+        '1 thousand 500': '1500',
+        '1000 50': '1050',
+        '1000-50': '1050',
+        '10,000 50': '10050',
+        '10,000 - 500': '10500',
+        '15,000 200 50': '15250',
+        'two hundred-fifty': '250',
+        'one thousand-fifty': '1050',
+        'ten thousand fifty': '10050',
+        'one thousand two hundred fifty': '1250',
+        // Not one number.
+        '100 500': '100 500',
+        '150 2': '150 2',
+        '48,000 12 months': '48,000 12 months',
+        '1,500 12 na buwan': '1,500 12 na buwan',
+      };
+      said.forEach((words, digits) {
+        expect(spokenNumbersToDigits(words), digits, reason: words);
+      });
+      expect(heard('lunch at Jollibee 100 50 pesos').amount, 150);
+    });
+
+    test('a number the phone glued from parts it showed first', () {
+      // "Eighty thousand five hundred": "80,000", then glued.
+      expect(
+        unglueNumbers('add salary 80000500', ['add salary 80,000']),
+        'add salary 80500',
+      );
+      expect(unglueNumbers('80,000,500', ['80 thousand']), '80500');
+      expect(unglueNumbers('lunch 10050', ['lunch 100']), 'lunch 150');
+      expect(unglueNumbers('100050', ['1000']), '1050');
+      expect(unglueNumbers('10000002500', ['1,000,000']), '1002500');
+      // Numbers said whole, though a part showed first.
+      expect(unglueNumbers('10,050', ['10', '10,000']), '10,050');
+      expect(unglueNumbers('250,000', ['200', '250']), '250,000');
+      expect(unglueNumbers('1200', ['12']), '1200');
+      expect(unglueNumbers('10500', ['10']), '10500');
+      // Never seen in parts: left as the phone wrote it.
+      expect(unglueNumbers('80000500', ['add salary']), '80000500');
+    });
+
     test('a small number on its own stays a word', () {
       expect(spokenNumbersToDigits('isang kape'), 'isang kape');
       expect(spokenNumbersToDigits('two coffees'), 'two coffees');

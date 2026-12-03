@@ -91,6 +91,8 @@ String _type(AppTransaction entry, CsvLookups lookups) => switch (entry.type) {
     from: _walletOf(entry.walletId, lookups),
     to: _walletOf(entry.toWalletId, lookups),
   ).label,
+  // Savings added as already there, or removed: no money in or out.
+  TransactionType.savings => 'Savings',
 };
 
 /// The wallet behind [id]: its full record, or one made from its kind.
