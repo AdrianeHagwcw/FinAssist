@@ -10,6 +10,7 @@ import '../theme/app_buttons.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../../backend/utils/date_format.dart';
+import '../../backend/utils/ph_time.dart';
 import '../widgets/bill_form_sheet.dart';
 import '../widgets/bill_payment_sheet.dart';
 import '../widgets/bill_status_badge.dart';
@@ -166,7 +167,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
   /// Only an advance for the next calendar month can be reversed. The
   /// current month's payment stays final from this screen.
   bool _canUndo(BillInstance instance) {
-    final now = widget.today ?? DateTime.now();
+    final now = widget.today ?? philippineNow();
     final nextMonth = DateTime(now.year, now.month + 1);
     return instance.dueDate.year == nextMonth.year &&
         instance.dueDate.month == nextMonth.month;

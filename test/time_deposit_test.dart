@@ -18,6 +18,7 @@ void main() {
     DateTime? closedAt,
     String? renewedIntoId,
     bool interestRecorded = false,
+    bool archived = false,
   }) => Wallet(
     id: id,
     name: 'Time Deposit',
@@ -25,7 +26,7 @@ void main() {
     balance: balance,
     startingBalance: principal ?? balance,
     receivesIncome: false,
-    archived: false,
+    archived: archived,
     sortOrder: 0,
     purpose: WalletPurpose.savings,
     savingsKind: SavingsKind.timeDeposit.name,
@@ -184,6 +185,31 @@ void main() {
         WalletService.pendingTimeDepositInterest([
           recorded,
         ], now: DateTime(2027, 3, 5)),
+        isEmpty,
+      );
+    });
+
+    test('a deposit closed early earns nothing on its old end date', () {
+      // Closed early or removed as a mistake: archived, its money gone, but
+      // the end date and the original money are still on the record.
+      final closedEarly = timeDeposit(
+        id: 'closed-early',
+        balance: 0,
+        principal: 10000,
+        matures: DateTime(2027, 3, 5),
+        archived: true,
+      );
+      final removed = timeDeposit(
+        id: 'removed',
+        matures: DateTime(2027, 3, 5),
+        archived: true,
+      );
+
+      expect(
+        WalletService.pendingTimeDepositInterest([
+          closedEarly,
+          removed,
+        ], now: DateTime(2027, 3, 6)),
         isEmpty,
       );
     });

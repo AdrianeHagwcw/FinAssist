@@ -42,6 +42,38 @@ void main() {
       );
     });
 
+    test('twice-monthly interest falls once in each half, never charged '
+        'twice under one key', () {
+      // From the 16th: the 1st and the 16th. Before, the 31st followed the
+      // 16th in the same half, and its charge was taken as already made.
+      final from16th = DateTime(2026, 1, 16);
+      expect(
+        [
+          for (var n = 1; n <= 4; n++)
+            interestDueDateAt(from16th, PaymentFrequency.semiMonthly, n),
+        ],
+        [
+          DateTime(2026, 1, 16),
+          DateTime(2026, 2, 1),
+          DateTime(2026, 2, 16),
+          DateTime(2026, 3, 1),
+        ],
+      );
+
+      for (final day in [1, 14, 15, 16, 20, 28, 30, 31]) {
+        final anchor = DateTime(2026, 1, day);
+        final keys = {
+          for (var n = 1; n <= 24; n++)
+            fixedInterestPeriodKey(
+              interestDueDateAt(anchor, PaymentFrequency.semiMonthly, n),
+              PaymentFrequency.semiMonthly,
+              anchor: anchor,
+            ),
+        };
+        expect(keys, hasLength(24), reason: 'starting on the $day');
+      }
+    });
+
     test('monthly, quarterly, semiannual, and annual dates clamp leap days', () {
       final monthEnd = DateTime(2024, 1, 31);
       expect(

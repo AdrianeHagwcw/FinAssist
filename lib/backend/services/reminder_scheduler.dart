@@ -11,6 +11,7 @@ import '../models/goal.dart';
 import '../models/wallet.dart';
 import '../models/onboarding_data.dart';
 import '../models/reminder.dart';
+import '../utils/ph_time.dart';
 import 'allocation_service.dart';
 import 'bill_service.dart';
 import 'debt_service.dart';
@@ -139,8 +140,11 @@ class ReminderScheduler {
     final settings = ReminderSettings.fromProfile(profile);
 
     try {
+      // Which bills are still owed, and which carry over, follow the
+      // Philippine calendar like the Bill Planner; the reminders themselves
+      // go off by the phone's clock.
       final bills = settings.enabled
-          ? await AllocationService.loadOutstandingBills(now: now)
+          ? await AllocationService.loadOutstandingBills(now: philippineNow())
           : const <Never>[];
 
       // The lender's fixed interest charges, for the year's interest.

@@ -1072,4 +1072,79 @@ void main() {
       );
     });
   });
+
+  group('twice-a-month payment dates match the Bill Planner', () {
+    Debt twiceAMonth(DateTime first) => loan(
+      frequency: PaymentFrequency.semiMonthly,
+      firstDue: first,
+      paidBefore: 0,
+    );
+
+    // The dates the Bill Planner makes for the same schedule, in order.
+    List<DateTime> plannerDates(DateTime first, int count) {
+      final bill = Bill(
+        id: 'loan-bill',
+        name: 'Personal loan',
+        amount: 2000,
+        category: 'Bills',
+        firstDueDate: first,
+        recurrence: BillRecurrence.semiMonthly,
+      );
+      final dates = <DateTime>[];
+      for (var step = 0; dates.length < count; step++) {
+        final month = DateTime(first.year, first.month + step);
+        dates.addAll(bill.occurrencesIn(month.year, month.month));
+      }
+      return dates.take(count).toList();
+    }
+
+    test('the 15th and the 30th fall on the 28th in February', () {
+      final debt = twiceAMonth(DateTime(2027, 1, 15));
+
+      expect(debt.dueDateOf(3), DateTime(2027, 2, 15));
+      expect(debt.dueDateOf(4), DateTime(2027, 2, 28));
+      expect(debt.dueDateOf(5), DateTime(2027, 3, 15));
+    });
+
+    test('every payment and the last one land on a Planner date', () {
+      for (final day in [1, 13, 14, 15, 16, 17, 20, 28, 30, 31]) {
+        final first = DateTime(2027, 1, day);
+        final debt = twiceAMonth(first);
+        final planner = plannerDates(first, debt.paymentCount);
+
+        expect(
+          [for (var n = 1; n <= debt.paymentCount; n++) debt.dueDateOf(n)],
+          planner,
+          reason: 'starting on the $day',
+        );
+        expect(debt.lastDueDate, planner.last, reason: 'starting on the $day');
+      }
+    });
+
+    test('the next payment is the Planner occurrence still owed', () {
+      final debt = twiceAMonth(DateTime(2027, 1, 15));
+      BillInstance on(DateTime due, BillStatus status) => BillInstance(
+        id: billInstanceId('loan-bill', due),
+        billId: 'loan-bill',
+        name: 'Personal loan',
+        amount: 2000,
+        category: 'Bills',
+        dueDate: due,
+        status: status,
+        debtId: 'juan',
+      );
+      final feb28 = on(DateTime(2027, 2, 28), BillStatus.unpaid);
+
+      final next = nextUnpaidPayment(debt, [
+        on(DateTime(2027, 1, 15), BillStatus.paid),
+        on(DateTime(2027, 1, 30), BillStatus.paid),
+        on(DateTime(2027, 2, 15), BillStatus.paid),
+        feb28,
+      ]);
+
+      expect(next?.number, 4);
+      expect(next?.due, DateTime(2027, 2, 28));
+      expect(next?.instance?.id, feb28.id);
+    });
+  });
 }

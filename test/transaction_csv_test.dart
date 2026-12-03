@@ -452,6 +452,8 @@ void main() {
 
       expect(tagOf('phone_20261005'), 'Installment payment');
       expect(tagOf('sss_20261015'), 'Debt payment');
+      // The lender's interest charge on that loan, as the app reads it.
+      expect(tagOf('sss-interest_20261015'), 'Debt payment');
       expect(tagOf('sss_payoff'), 'Paid off early');
       expect(tagOf('meralco_20261020'), 'Bill payment');
     });

@@ -444,6 +444,31 @@ class BillService {
     );
   }
 
+  /// Writes [repair] for the schedule [billId] in one batch: its new last
+  /// and first dates, the dates it no longer has, and corrected amounts.
+  static void applyTwiceAMonthRepair(String billId, TwiceAMonthRepair repair) {
+    final batch = _firestore.batch();
+    final end = repair.endDate;
+    final start = repair.startDate;
+    if (end != null || start != null) {
+      batch.set(_bills.doc(billId), {
+        if (end != null) 'endDate': Timestamp.fromDate(end),
+        if (start != null) 'startDate': Timestamp.fromDate(start),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+    for (final id in repair.removeIds) {
+      batch.delete(_instances.doc(id));
+    }
+    repair.amounts.forEach((id, amount) {
+      batch.set(_instances.doc(id), {
+        'amount': amount,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    });
+    commitFirestoreWrite(batch.commit(), 'line up twice-a-month dates');
+  }
+
   /// The date that records paying [billId]'s schedule off early.
   static String payoffInstanceId(String billId) => payoffInstanceIdFor(billId);
 
